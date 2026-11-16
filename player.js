@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 // （无 shell 依赖，全部走 spawn / worker）
 
-const { scan, groupByDir } = require('./lib/library');
+const { scan } = require('./lib/library');
 const probe = require('./lib/probe');
 const lyrics = require('./lib/lyrics');
 const { FfplayBackend } = require('./lib/backend');
@@ -167,7 +167,7 @@ function rescan(keepPlaying = true) {
   const selBefore = state.view[state.sel] ? state.view[state.sel].path : null;
 
   const prevPlaying = keepPlaying ? state.playing : null;
-  state.songs = list.map((f, i) => ({ ...f, id: f.path }));
+  state.songs = list.map((f) => ({ ...f, id: f.path }));
   rebuildDirs();
   applyFilter();
 
@@ -195,20 +195,51 @@ function rescan(keepPlaying = true) {
   return true;
 }
 
-// 重新统计分类（文件夹 -> 曲目数），并把 dirFilter 收敛到仍然存在的分类
+// 重新统计分类（文件夹 -> 直属曲目数，不含子文件夹），并把 dirFilter 收敛到仍然存在的分类。
+// 分类是一棵树：中V\眠 自成一类，选「中V」只看**直属**的歌——已经放进小文件夹的归小文件夹，
+// 不然上下选歌时会从大文件夹突然跳进子文件夹，混成一锅。计数同样是直属数，
+// 跟选中后实际看到的列表长度一致（父分类因此可能是 0 首，但只要有子文件夹就仍留在树里）。
 function rebuildDirs() {
-  const m = groupByDir(state.songs);
-  state.dirs = [...m.entries()].map(([name, count]) => ({ name: name || '(根目录)', count }));
+  const counts = new Map();
+  for (const s of state.songs) {
+    const k = s.relDir || '(根目录)';
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  // 歌全挪进子文件夹后，父文件夹自己会变成 0 首——照样补进树里，否则它在导航条里直接消失
+  const keys = new Set(counts.keys());
+  for (const k of [...keys]) {
+    const parts = k.split(path.sep);
+    for (let i = 1; i < parts.length; i++) keys.add(parts.slice(0, i).join(path.sep));
+  }
+  const cmp = (a, b) => {
+    if (a === b) return 0;
+    if (a === '(根目录)') return -1;   // 根目录那份始终排最前
+    if (b === '(根目录)') return 1;
+    const pa = a.split(path.sep);
+    const pb = b.split(path.sep);
+    for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+      if (pa[i] !== pb[i]) return pa[i].localeCompare(pb[i], 'zh-Hans-CN', { numeric: true });
+    }
+    return pa.length - pb.length;   // 父分类排在子分类前面
+  };
+  state.dirs = [...keys]
+    .map((name) => ({ name, count: counts.get(name) || 0 }))
+    .sort((a, b) => cmp(a.name, b.name));
   if (state.dirFilter && !state.dirs.some((d) => d.name === state.dirFilter)) {
     state.dirFilter = null;
   }
+}
+
+// 分类只看「直属」这首歌：大文件夹不吞子文件夹里的歌
+function inDir(song, name) {
+  return (song.relDir || '(根目录)') === name;
 }
 
 function applyFilter() {
   const f = state.filter.trim().toLowerCase();
   let base = state.songs;
   if (state.dirFilter) {
-    base = base.filter((s) => ((s.relDir || '') || '(根目录)') === state.dirFilter);
+    base = base.filter((s) => inDir(s, state.dirFilter));
   }
   state.view = f
     ? base.filter((s) => {
@@ -216,6 +247,15 @@ function applyFilter() {
       return hay.includes(f);
     })
     : base.slice();
+  // 列表在屏幕上按文件夹分组画（见 render.js 的 renderList），上下选曲也得走同一个顺序，
+  // 否则「全部」视图里按 ↓ 会在组与组之间乱跳（扫描顺序是按整条路径排的，和分组顺序未必一致）。
+  // 稳定排序：同一文件夹里的歌保持扫描顺序。
+  const rank = new Map(state.dirs.map((d, i) => [d.name, i]));
+  const dirRank = (s) => {
+    const r = rank.get(s.relDir || '(根目录)');
+    return r === undefined ? state.dirs.length : r;
+  };
+  state.view.sort((a, b) => dirRank(a) - dirRank(b));
   // 空视图（搜索无结果）时 length-1 = -1，会把 sel 弄成负数；两端都夹一下
   if (state.sel < 0 || state.sel >= state.view.length) state.sel = Math.max(0, state.view.length - 1);
   state.shuffleDeck = [];   // 视图变了，随机牌堆里的下标就失效了
@@ -898,6 +938,7 @@ if (require.main === module) {
     progressBar,
     cycleDir,
     rebuildDirs,
+    inDir,
     rescan,
     songLabel,
     displayName,

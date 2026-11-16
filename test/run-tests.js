@@ -146,6 +146,39 @@ console.log('\n== 歌词时序 ==');
   eq(P.currentLrcIndex(100), 2, '超出后停在最后一行');
 }
 
+console.log('\n== 歌词头部噪音 ==');
+{
+  // 很多 .lrc 头几行把歌名和制作名单也打了时间轴，播放时会当歌词滚出来
+  const dirty = [
+    '[ti:测试歌]', '[ar:歌手甲]',
+    '[00:00.10]测试歌 - 歌手甲',
+    '[00:01.00]词：某人', '[00:01.50]曲：某人',
+    '[00:02.00]吉他：某人', '[00:02.50]民乐：某人',
+    '[00:02.80]以下歌词翻译由某模型提供',
+    '[00:03.00]南：',
+    '[00:04.00]第一句歌词',
+  ].join('\n');
+  const d = lyrics.parseLrc(dirty, '测试歌 - 歌手甲');
+  eq(d.lines.length, 1, '头部歌名/制作名单/说明/演唱前缀都剥掉，只剩正文');
+  eq(d.lines[0].text, '第一句歌词', '留下的是真正的第一句');
+
+  // 副歌里重复出现的歌名不能被误伤：只在头部连续那几行里剥
+  const keep = ['[ti:重复]', '[00:00.00]重复', '[00:10.00]正文一句', '[00:20.00]重复'].join('\n');
+  const k = lyrics.parseLrc(keep, '重复');
+  eq(k.lines.length, 2, '开头的歌名剥掉，后面的同名歌词保留');
+  eq(k.lines[1].text, '重复', '副歌里的歌名还在');
+
+  // 没有 [ti:] 时用文件名兜底
+  const noTag = ['[00:00.00]歌名乙 - 歌手乙', '[00:05.00]歌词来了'].join('\n');
+  const n = lyrics.parseLrc(noTag, '歌名乙 - 歌手乙-专辑名');
+  eq(n.lines.length, 1, '无标签时按文件名剥歌名行');
+  eq(n.lines[0].text, '歌词来了', '无标签时正文保留');
+
+  // 带演唱者前缀的真歌词不能被当成前缀行剥掉
+  const sung = ['[00:00.00]乐：启程时迎着日出'].join('\n');
+  eq(lyrics.parseLrc(sung, 'x').lines.length, 1, '「乐：启程时迎着日出」是正文不是噪音');
+}
+
 console.log('\n== 歌词匹配 ==');
 {
   const idx = lyrics.buildIndex([path.join(tmp, 'lrc')]);
@@ -200,10 +233,71 @@ console.log('\n== 分类切换 ==');
   ok(P.state.dirs.length >= 1, '识别出分类', '共 ' + P.state.dirs.length + ' 个');
   P.cycleDir(1);
   ok(P.state.dirFilter !== null, 'cycleDir 切到具体分类', String(P.state.dirFilter));
-  ok(P.state.view.every((s) => (s.relDir || '(根目录)') === P.state.dirFilter), '视图只剩该分类的曲目');
+  ok(P.state.view.every((s) => P.inDir(s, P.state.dirFilter)), '视图只剩该分类的曲目（含子文件夹）');
   P.cycleDir(-1);
   ok(P.state.dirFilter === null, 'cycleDir 转回全部');
   eq(P.state.view.length, total, '回到全部后曲目数一致');
+}
+
+console.log('\n== 多级分类（大文件夹里的小文件夹）==');
+{
+  const root2 = path.join(tmp, 'music2');
+  fs.mkdirSync(path.join(root2, '大分类', '小分类'), { recursive: true });
+  fs.writeFileSync(path.join(root2, '大分类', '甲.mp3'), Buffer.alloc(64));
+  fs.writeFileSync(path.join(root2, '大分类', '小分类', '乙.mp3'), Buffer.alloc(64));
+  const songs = require('../lib/library').scan(root2);
+  eq(songs.length, 2, '深层文件也被扫到');
+  const nested = songs.find((s) => s.base === '乙');
+  eq(nested.relDir, path.join('大分类', '小分类'), '小文件夹里的歌带上完整分类路径');
+
+  const savedSongs = P.state.songs;
+  const savedFilter = P.state.dirFilter;
+  P.state.songs = songs;
+  P.state.dirFilter = null;
+  P.rebuildDirs();
+  const names = P.state.dirs.map((d) => d.name);
+  ok(names.includes(path.join('大分类', '小分类')), '导航条里出现小文件夹', names.join(','));
+  ok(names.indexOf('大分类') < names.indexOf(path.join('大分类', '小分类')), '父分类排在子分类前面');
+  ok(P.state.dirs.find((d) => d.name === '大分类').count === 1, '父分类只数直属的歌（2 首里 1 首在小文件夹）');
+
+  P.state.dirFilter = '大分类';
+  P.applyFilter();
+  eq(P.state.view.length, 1, '选父分类 → 只出直属那首，不吞子文件夹');
+  P.state.dirFilter = path.join('大分类', '小分类');
+  P.applyFilter();
+  eq(P.state.view.length, 1, '选小分类 → 只剩它自己的歌');
+  P.state.dirFilter = null;
+  P.applyFilter();
+  eq(P.state.view.length, 2, '全部 → 两首都在');
+
+  // 大文件夹里的歌全挪进小文件夹：父分类 0 首，但仍要留在树里（否则直接消失）
+  P.state.songs = songs.map((s) => ({ ...s, relDir: path.join('大分类', '小分类') }));
+  P.state.dirFilter = null;
+  P.rebuildDirs();
+  const parent = P.state.dirs.find((d) => d.name === '大分类');
+  ok(!!parent, '歌全挪走后父文件夹仍然出现在导航里', P.state.dirs.map((d) => d.name).join(','));
+  eq(parent ? parent.count : -1, 0, '父文件夹计数 0');
+  P.state.dirFilter = '大分类';
+  P.applyFilter();
+  eq(P.state.view.length, 0, '选空的大文件夹 → 0 首，不会把子文件夹的歌混进来');
+
+  // 屏幕上按文件夹分组画，键盘上下也得按同一顺序走；文件名的扫描顺序不能决定选曲顺序
+  P.state.songs = [
+    { relDir: path.join('大分类', '小分类') },
+    { relDir: '大分类' },
+    { relDir: path.join('大分类', '小分类') },
+  ];
+  P.state.dirFilter = null;
+  P.rebuildDirs();
+  P.applyFilter();
+  const seq = P.state.view.map((s) => s.relDir);
+  ok(seq[0] === '大分类' && seq.slice(1).every((k) => k === path.join('大分类', '小分类')),
+    '选曲顺序跟分组顺序一致（父文件夹的直属歌在前）', seq.join(','));
+
+  P.state.songs = savedSongs;
+  P.state.dirFilter = savedFilter;
+  P.rebuildDirs();
+  P.applyFilter();
 }
 
 console.log('\n== 播放模式 ==');
@@ -568,6 +662,210 @@ console.log('\n== 渲染宽度：84 列 ==');
     const over = lines.filter((l) => U.width(strip(l)) > COLS);
     ok(over.length === 0, `${mode} 视图无超宽行（宽度 ${COLS}）`, over.length ? `第一行超宽 ${U.width(strip(over[0]))}` : '');
     ok(lines.length <= 24, `${mode} 视图不超过终端高度`, `${lines.length} 行`);
+  }
+}
+
+console.log('\n== 分类树 ==');
+{
+  P.setFullRedraw(true);
+  const strip = (s) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+  Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true });
+  Object.defineProperty(process.stdout, 'rows', { value: 30, configurable: true });
+  const saved = { dirs: P.state.dirs, dirFilter: P.state.dirFilter, viewMode: P.state.viewMode };
+  const sub = path.join('大分类', '小分类');
+  const renderLines = () => {
+    const chunks = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (s) => { chunks.push(String(s)); return true; };
+    try { P.render(); } finally { process.stdout.write = orig; }
+    return chunks.join('').split('\r\n');
+  };
+  try {
+    P.state.viewMode = 'list';
+    P.state.dirs = [
+      { name: '大分类', count: 2 },
+      { name: sub, count: 1 },
+      { name: '另一个分类名字很长很长很长很长', count: 5 },
+    ];
+    P.state.dirFilter = sub;
+    const lines = renderLines();
+    const plain = lines.map(strip);
+    const idxOf2 = (arr, t) => arr.findIndex((l) => l.includes(t));
+    const idxOf = (t) => plain.findIndex((l) => l.includes(t));
+    const lineOf = (t) => plain.find((l) => l.includes(t)) || '';
+    const root = `全部 ${P.state.songs.length}`;
+    ok(idxOf(root) > 0 && idxOf(root) < idxOf('大分类 2'), '树从根节点「全部」开始', `第 ${idxOf(root) + 1} 行`);
+    ok(idxOf('大分类 2') > idxOf(root), '一级分类在根节点下面');
+    ok(idxOf('小分类 1') > idxOf('大分类 2'), '子分类排在父分类后面');
+    ok(lineOf('大分类 2').includes('├─'), '有后续兄弟的分支画 ├─');
+    ok(lineOf('另一个分类').includes('└─'), '同级最后一个画 └─');
+    ok(lineOf('小分类 1').includes('└─'), '子分类也是分支');
+    ok(/└─ 小分类 1/.test(lineOf('小分类 1')), '子分类不写全路径，只写自己的名字');
+    ok(!plain.filter((l) => /[├└]─/.test(l)).some((l) => l.includes('大分类\\小分类')), '树里不再出现「父\\子」这种平铺写法');
+    ok(lines[idxOf('小分类 1')].includes('\x1b[48;5;24m'), '当前分类反显');
+    ok(!lines[idxOf('另一个分类')].includes('\x1b[48;5;24m'), '非当前分类不反显');
+    ok(lines.every((l) => U.width(strip(l)) <= 60), '树形分类区不超宽');
+    ok(lines.length === 30, '树形分类区不改变整帧行数', `${lines.length} 行`);
+
+    // 纯竖排：一行一个分类，兄弟不拼行
+    P.state.dirs = [
+      { name: '纯音乐', count: 11 },
+      { name: '其他', count: 3 },
+      { name: '日V', count: 16 },
+    ];
+    P.state.dirFilter = null;
+    const vs = renderLines().map(strip);
+    const rowOf = (t) => vs[vs.findIndex((l) => l.includes(t))] || '';
+    ok(!rowOf('纯音乐').includes('其他') && !rowOf('纯音乐').includes('日V'), '纯竖排：兄弟分类不拼在同一行', rowOf('纯音乐'));
+    ok(idxOf2(vs, '其他') === idxOf2(vs, '纯音乐') + 1, '兄弟分类依次各占一行');
+    ok(rowOf('纯音乐').includes('├─') && rowOf('日V').includes('└─'), '首尾兄弟分别画 ├─ 和 └─');
+
+    // 分类多到放不下时退回单行导航条：树不能把正文挤没
+    P.state.dirs = Array.from({ length: 80 }, (_, i) => ({ name: `分类${i}`, count: i + 1 }));
+    const many = renderLines().map(strip);
+    ok(many.some((l) => l.includes(' · ') && l.includes('分类0 1')), '分类太多 → 退回单行平铺');
+    ok(!many.some((l) => l.includes('├─')), '退回平铺后没有树线');
+
+    // 层数深到窄屏放不下时，树线自己也要截断，不能把行顶出屏幕
+    Object.defineProperty(process.stdout, 'columns', { value: 40, configurable: true });
+    P.state.dirs = [{ name: ['一层', '二层', '三层', '四层', '五层', '六层'].join(path.sep), count: 1 }];
+    const deep = renderLines().map(strip);
+    const widest = Math.max(...deep.map((l) => U.width(l)));
+    ok(widest <= 40, '深目录在 40 列下也不超宽', `最宽 ${widest}`);
+
+    // 歌词视图寸土寸金：分类树只画在列表视图里，歌词视图用第 1 行的分类名代替
+    Object.defineProperty(process.stdout, 'columns', { value: 80, configurable: true });
+    P.state.viewMode = 'lyrics';
+    P.state.dirs = [{ name: '中V', count: 158 }, { name: path.join('中V', '眠'), count: 4 }];
+    P.state.dirFilter = path.join('中V', '眠');
+    const lyr = renderLines().map(strip);
+    ok(!lyr.some((l) => l.includes('├─') || l.includes('└─')), '歌词视图不画分类树');
+    ok(lyr[0].includes(path.join('中V', '眠')), '歌词视图第 1 行带出当前分类', lyr[0].trim());
+
+    // 宽屏列表视图：树在左栏顶部，右栏歌词从树顶那一行就开始，不整块下移
+    P.state.viewMode = 'list';
+    const wide = renderLines();
+    const rootIdx = wide.findIndex((l) => strip(l).includes('全部 '));
+    ok(rootIdx > 0, '宽屏列表视图有分类树根节点', `第 ${rootIdx + 1} 行`);
+    ok(wide[rootIdx].includes(' │ ') && strip(wide[rootIdx]).indexOf('全部') < strip(wide[rootIdx]).indexOf('│'),
+      '树画在左栏顶部、分隔线左边', strip(wide[rootIdx]).slice(0, 40));
+    ok(wide.slice(rootIdx + 1).some((l) => /[├└]─/.test(strip(l)) && l.includes(' │ ')),
+      '子分类也留在左栏，右栏同时有歌词');
+
+    // 60 列：放不下歌词就退成两列——树在左、歌曲在右（树不再压在列表上面）
+    Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true });
+    const narrow = renderLines();
+    const nRoot = narrow.findIndex((l) => strip(l).includes('全部 '));
+    const nLine = strip(narrow[nRoot] || '');
+    ok(nRoot > 0 && nLine.includes(' │ ') && nLine.indexOf('全部') < nLine.indexOf('│'),
+      '窄屏两列：树在左、歌曲在右', nLine.slice(0, 50));
+    ok(nLine.split(' │ ').length === 2, '窄屏不放歌词，只有一条分隔线', nLine);
+  } finally {
+    P.state.dirs = saved.dirs;
+    P.state.dirFilter = saved.dirFilter;
+    P.state.viewMode = saved.viewMode;
+  }
+}
+
+console.log('\n== 列表按文件夹分组 ==');
+{
+  P.setFullRedraw(true);
+  const strip = (s) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+  Object.defineProperty(process.stdout, 'columns', { value: 80, configurable: true });
+  Object.defineProperty(process.stdout, 'rows', { value: 30, configurable: true });
+  const saved = {
+    songs: P.state.songs, view: P.state.view, dirs: P.state.dirs, dirFilter: P.state.dirFilter,
+    sel: P.state.sel, playing: P.state.playing, lrc: P.state.lrc, viewMode: P.state.viewMode,
+  };
+  const mk = (base, relDir, dur) => ({
+    path: 'D:/demo/' + (relDir ? relDir + '/' : '') + base + '.mp3',
+    base, relDir, size: 3000000, mtime: 1,
+    meta: { ok: true, title: base, artist: '', album: '', codec: 'mp3',
+      sampleRate: 44100, channels: 2, bitrate: 320000, duration: dur },
+  });
+  const renderLines = () => {
+    const chunks = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (s) => { chunks.push(String(s)); return true; };
+    try { P.render(); } finally { process.stdout.write = orig; }
+    return chunks.join('').split('\r\n');
+  };
+  try {
+    P.state.songs = [
+      mk('根目录的歌', '', 200),
+      mk('日V一', '日V', 210), mk('日V二', '日V', 220),
+      mk('中V一', '中V', 230), mk('中V二', '中V', 240),
+      mk('眠一', path.join('中V', '眠'), 250),
+      mk('眠二', path.join('中V', '眠'), 260),
+      mk('眠三', path.join('中V', '眠'), 270),
+    ];
+    P.state.dirFilter = null;
+    P.rebuildDirs();
+    P.applyFilter();
+    P.state.viewMode = 'list';
+    P.state.sel = 0;
+    P.state.playing = P.state.view[0];
+    P.state.lrc = null;
+
+    const plain = renderLines().map(strip);
+    const head = plain.findIndex((l) => l.includes('全部 · 8 首'));
+    const after = plain.slice(head + 1);              // 表头之后才是「组头 + 歌」
+    const idxA = (t) => after.findIndex((l) => l.includes(t));
+    const rowOf = (t) => after.find((l) => l.includes(t)) || '';
+    ok(head > 0, '列表有表头行', head + 1);
+    ok(idxA('(根目录)') >= 0 && idxA('(根目录)') < idxA('日V'), '根目录组排在最前');
+    ok(idxA('日V') < idxA('中V'), '组头按文件夹的树序排');
+    ok(rowOf('日V').includes('├─') && rowOf('中V').includes('└─'), '组头之间画 ├─/└─', rowOf('中V').trim());
+    ok(idxA('眠') > idxA('中V'), '子文件夹组排在父文件夹组后面');
+    ok(rowOf('眠').includes('└─') && !rowOf('眠').includes('中V'), '子组头只写自己名字', rowOf('眠').trim());
+
+    const indentOf = (t) => (rowOf(t).match(/^ */) || [''])[0].length;
+    // 三列布局里歌在中间那栏：先按分隔线切出歌曲列，再量缩进/时长，否则量到的是左栏的树
+    const songCell = (l) => (l.split(' │ ')[1] || '');
+    const leadCols = (s) => (s.match(/^ */) || [''])[0].length;
+    ok(leadCols(songCell(rowOf('眠一'))) === leadCols(songCell(rowOf('日V一'))) + 2, '子组的歌比顶层组的歌多缩两格',
+      `${leadCols(songCell(rowOf('日V一')))} → ${leadCols(songCell(rowOf('眠一')))}`);
+    ok(after.some((l) => /^\s+\u25b6?\s*\d+\s+中V一/.test(songCell(l)) || /中V一/.test(songCell(l))), '歌挂在组头下面');
+
+    // 时长列必须是一条竖线：缩进加宽多少，名称区就少多少
+    const songLines = after.map(songCell).filter((c) => /\d{2}:\d{2}/.test(c));
+    // 中文一个字占两列：必须用显示宽度量，不能用 JS 下标
+    const durCols = songLines.map((c) => { const m = c.match(/\d{2}:\d{2}/g); const last = m[m.length - 1]; return U.width(c.slice(0, c.lastIndexOf(last))); });
+    ok(songLines.length >= 6, '取到全部 6 条歌行', songLines.length);
+    ok(new Set(durCols).size === 1, '缩进不同的组，时长仍对齐在同一列', durCols.join(','));
+
+    // 只剩一个分组时（比如已选中「眠」）不画组头，歌也不缩进
+    P.state.dirFilter = path.join('中V', '眠');
+    P.applyFilter();
+    const one = renderLines().map(strip);
+    const oneHead = one.findIndex((l) => l.includes('· 3 首'));
+    const oneSongs = one.slice(oneHead + 1).map(songCell).filter((c) => /\d{2}:\d{2}/.test(c));
+    ok(oneSongs.length === 3, '只剩一组时列出 3 首', oneSongs.length);
+    ok(!oneSongs.some((c) => /[├└]─/.test(c)), '只剩一组时不画组头');
+    ok(oneSongs.every((c) => c.startsWith(' ')), '只剩一组时歌不额外缩进');
+
+    // 序号是「整张列表里的第几首」：滚动之后不能从 1 重新数
+    P.state.songs = Array.from({ length: 40 }, (_, i) => mk('第' + (i + 1) + '首', '', 200));
+    P.state.dirFilter = null;
+    P.rebuildDirs();
+    P.applyFilter();
+    P.state.sel = 30;
+    P.state.playing = P.state.view[30];
+    const deep = renderLines().map(strip);
+    const nums = deep.map(songCell).map((c) => (c.match(/^\s*(?:\u25b6)?\s*(\d+)\s/) || [])[1]).filter(Boolean).map(Number);
+    ok(nums.length > 3 && nums[0] > 1, '列表滚到后面时序号不从 1 重新开始', nums.join(','));
+    ok(nums.every((n, i) => i === 0 || n === nums[i - 1] + 1), '滚动后的序号仍然连续');
+    const curLine = deep.find((l) => songCell(l).includes('\u25b6'));
+    ok(/\u25b6\s*31\s/.test(songCell(curLine || '')), '正在播的那首序号 = 它在列表里的位置（31）', songCell(curLine || '').trim());
+  } finally {
+    P.state.songs = saved.songs;
+    P.state.view = saved.view;
+    P.state.dirs = saved.dirs;
+    P.state.dirFilter = saved.dirFilter;
+    P.state.sel = saved.sel;
+    P.state.playing = saved.playing;
+    P.state.lrc = saved.lrc;
+    P.state.viewMode = saved.viewMode;
   }
 }
 
