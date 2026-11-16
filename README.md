@@ -3,7 +3,11 @@
 零 npm 依赖的终端 TUI 播放器，Windows 本地可用。播放引擎默认 **mpv**（命名管道 JSON IPC，暂停 / seek / 音量 / 倍速全实时），
 没有 mpv 时回退到 `ffplay`；元数据走 `ffprobe`，歌词读本地 `.lrc`。
 
-![term-player 界面截图](docs/screenshot.png)
+![term-player 列表视图：左列分类树、中间按文件夹分组的歌曲、右列当前歌词](docs/screenshot-list.png)
+
+![term-player 歌词视图：逐行高亮、当前句加粗、进度条与时间在同一行](docs/screenshot-lyrics.png)
+
+> 上面两张是实际运行截图（作者本地曲库）；再往下是 `--rendertest` 打印的示例版式，方便看清每一行的位置。
 
 **歌词视图**（示例曲库；分类树只画在列表视图里，选中分类后顶栏会标出来）：
 
