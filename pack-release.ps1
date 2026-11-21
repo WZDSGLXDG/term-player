@@ -35,7 +35,17 @@ if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
 Compress-Archive -Path $dest -DestinationPath $zip -CompressionLevel Optimal
 
 $files = Get-ChildItem -Path $dest -Recurse -File
-$sum = (Get-FileHash $zip -Algorithm SHA256).Hash
+# SHA256：优先 Get-FileHash；有的精简/受限 PowerShell 环境里没有这个 cmdlet，
+# 退回 .NET 实现，否则会在打完包后报错、连文件清单都不打印
+$sum = $null
+try {
+  $sum = (Get-FileHash $zip -Algorithm SHA256).Hash
+} catch {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($zip)
+  try { $sum = ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '') }
+  finally { $stream.Dispose(); $sha.Dispose() }
+}
 Write-Host ""
 Write-Host ("packaged: {0}" -f $zip)
 Write-Host ("  files   : {0}" -f $files.Count)
