@@ -1,6 +1,6 @@
 # Build a clean, distributable zip of term-player.
 #   powershell -ExecutionPolicy Bypass -File pack-release.ps1
-# Includes: player.js lib\ test\ play.cmd install-tp.cmd README.md
+# Includes: player.js lib\ test\ play.cmd install-tp.cmd README.md LICENSE CONTRIBUTORS.md docs\
 # Excludes: config.json (user data: music dir + play progress), meta-cache.json (local ffprobe cache)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -19,6 +19,11 @@ Copy-Item (Join-Path $root 'player.js') $dest
 Copy-Item (Join-Path $root 'play.cmd') $dest
 Copy-Item (Join-Path $root 'install-tp.cmd') $dest
 Copy-Item (Join-Path $root 'README.md') $dest
+# LICENSE / 贡献者名单：别人拿到 zip 时也该看到授权与署名
+Copy-Item (Join-Path $root 'LICENSE') $dest
+Copy-Item (Join-Path $root 'CONTRIBUTORS.md') $dest
+# docs\ 是 README 里两张界面截图的相对路径；不带上的话解压后 README 全是坏图
+Copy-Item (Join-Path $root 'docs') (Join-Path $dest 'docs') -Recurse
 foreach ($d in 'lib', 'test') { Copy-Item (Join-Path $root $d) (Join-Path $dest $d) -Recurse }
 foreach ($junk in 'config.json', 'meta-cache.json', 'config.json.tmp', 'meta-cache.json.tmp') {
   $p = Join-Path $dest $junk

@@ -64,6 +64,18 @@ console.log('\n== 按键序列解析 ==');
   eq(P.splitKeys('ab').join('|'), 'a|b', '两个普通键');
   eq(P.splitKeys('\x1b[5~').join('|'), '\x1b[5~', 'PgUp');
   eq(P.splitKeys(' \x1b[D').length, 2, '空格+左箭头 = 2 个键');
+  eq(P.splitKeys('\x1b[1;5C').length, 0, '不认识的 CSI 序列整个吞掉，不发 Esc');
+  eq(P.splitKeys('\x1bq').join('|'), '\x1b|q', 'Esc 后面的普通字符不被吞');
+}
+
+console.log('\n== 路径规范化 ==');
+{
+  const { pathKey } = require('../lib/paths');
+  eq(path.isAbsolute(pathKey('a/b/../c')), true, '转成绝对路径并折叠 ..');
+  eq(pathKey('a/b/../c').endsWith(path.join('a', 'c')), true, '折叠 .. 后落在 a/c');
+  if (process.platform === 'win32') {
+    eq(pathKey('D:\\Music\\A.mp3'), pathKey('d:\\music\\a.mp3'), 'Windows 路径大小写不敏感');
+  }
 }
 
 console.log('\n== 库扫描 ==');
@@ -177,6 +189,15 @@ console.log('\n== 歌词头部噪音 ==');
   // 带演唱者前缀的真歌词不能被当成前缀行剥掉
   const sung = ['[00:00.00]乐：启程时迎着日出'].join('\n');
   eq(lyrics.parseLrc(sung, 'x').lines.length, 1, '「乐：启程时迎着日出」是正文不是噪音');
+
+  // 以「注 / 说明」开头的第一句真歌词：没有冒号，不能被当说明行剥掉
+  const noteLike = ['[00:00.00]注定要分开', '[00:05.00]第二句'].join('\n');
+  eq(lyrics.parseLrc(noteLike, 'x').lines.length, 2, '「注定要分开」不被当成「注：…」');
+  const noteLike2 = ['[00:00.00]说明不了什么', '[00:05.00]第二句'].join('\n');
+  eq(lyrics.parseLrc(noteLike2, 'x').lines[0].text, '说明不了什么', '「说明不了什么」保留');
+  // 带冒号的说明行仍然剥掉
+  const noteReal = ['[00:00.00]注：本站歌词由网友上传', '[00:05.00]第一句'].join('\n');
+  eq(lyrics.parseLrc(noteReal, 'x').lines[0].text, '第一句', '带冒号的「注：」仍然剥掉');
 }
 
 console.log('\n== 歌词匹配 ==');
@@ -223,6 +244,23 @@ console.log('\n== 刷新后光标位置 ==');
   P.state.songs[0].size = -1;
   eq(P.rescan(true), true, '文件有变化 → rescan 返回 true');
   ok(P.state.songs !== before, '文件有变化 → songs 被重建');
+}
+
+// 但「数组重建」不等于「对象全换」：没改动的歌按 path 复用，已探测的 meta 不能丢
+{
+  P.rescan(false);
+  const before = P.state.songs.slice();
+  const kept = before[0];
+  kept.meta = { title: '复用测试', duration: 123 };
+  const extra = path.join(tmp, 'music', 'C歌.ogg');
+  fs.writeFileSync(extra, Buffer.alloc(1024));
+  eq(P.rescan(true), true, '新增一首 → rescan 返回 true');
+  eq(P.state.songs.length, before.length + 1, '新增的那首也进了库');
+  const again = P.state.songs.find((s) => s.path === kept.path);
+  ok(again === kept, '没改动的歌 → 复用同一个 song 对象');
+  eq((again.meta || {}).title, '复用测试', '没改动的歌 → 已探测的元数据没丢');
+  fs.unlinkSync(extra);
+  P.rescan(true);
 }
 
 console.log('\n== 分类切换 ==');
@@ -412,6 +450,35 @@ const asyncChecks = (async () => {
   probeMod.forget(f);
   eq(probeMod.diskSize(), 0, 'forget 后该条从磁盘缓存里消失');
   probeMod.openDisk(null);   // 关掉磁盘缓存，别影响后面的用例
+
+  // playSong 并发：慢的 load 回来时如果已经切歌，不能把后一次的状态改回去
+  console.log('\n== 切歌并发 ==');
+  {
+    const slow = {
+      volume: 80, state: 'paused', file: null, duration: 0, position: 0, calls: [],
+      toggle() {}, seek() {}, setVolume() {}, stop() {}, pause() {}, resume() {}, dispose() {},
+      load(f) {
+        this.calls.push(f);
+        this.file = f;
+        this.state = 'playing';
+        return new Promise((r) => setTimeout(r, f.includes('慢歌') ? 40 : 5));
+      },
+    };
+    P.setBackend(slow);
+    const a = { path: path.join(tmp, 'music', '慢歌.mp3'), meta: { duration: 100 } };
+    const b = { path: path.join(tmp, 'music', '快歌.mp3'), meta: { duration: 100 } };
+    P.state.view = [a, b];
+    P.state.sel = 0;
+    const p1 = P.playSong(a, 0);
+    const p2 = P.playSong(b, 0, { follow: false });
+    eq(P.state.loading, true, '载入中 state.loading = true');
+    await Promise.all([p1, p2]);
+    eq(P.state.playing.path, b.path, '连按两次 → 最终停在第二首');
+    eq(slow.file, b.path, '后端最终载入的也是第二首');
+    eq(P.state.loading, false, '载入结束 loading 复位');
+    eq(P.state.sel, 0, 'follow:false（自动切歌）不把光标拽到正在播放那首');
+    P.setBackend(makeStub());
+  }
 })();
 
 console.log('\n== 列表显示名（未探测元数据时） ==');
@@ -468,15 +535,22 @@ console.log('\n== 搜索输入框 ==');
 console.log('\n== 记忆播放进度 ==');
 {
   const view = [{ path: 'a' }, { path: 'b' }, { path: 'c' }];
-  eq(P.resumeTarget(view, { path: 'b', position: 42 }, 0).index, 1, '回到上次那首（下标 1）');
-  eq(P.resumeTarget(view, { path: 'b', position: 42 }, 0).pos, 42, '从上次的位置 42s 接上');
-  eq(P.resumeTarget(view, { path: 'b', position: 42 }, 0).found, true, '标记找到了');
-  eq(P.resumeTarget(view, { path: 'zzz', position: 42 }, 0).index, 0, '歌不在了 → 回到第一首');
-  eq(P.resumeTarget(view, { path: 'zzz', position: 42 }, 0).found, false, '歌不在就不续播');
+  // 第三个参数 null = 命令行没给 --start；0 是合法值（明确从头放）
+  eq(P.resumeTarget(view, { path: 'b', position: 42 }, null).index, 1, '回到上次那首（下标 1）');
+  eq(P.resumeTarget(view, { path: 'b', position: 42 }, null).pos, 42, '从上次的位置 42s 接上');
+  eq(P.resumeTarget(view, { path: 'b', position: 42 }, null).found, true, '标记找到了');
+  eq(P.resumeTarget(view, { path: 'zzz', position: 42 }, null).index, 0, '歌不在了 → 回到第一首');
+  eq(P.resumeTarget(view, { path: 'zzz', position: 42 }, null).found, false, '歌不在就不续播');
   eq(P.resumeTarget(view, { path: 'c', position: 42 }, 15).pos, 15, '--start 优先于上次进度');
-  eq(P.resumeTarget(view, { path: 'a', position: 2 }, 0).pos, 0, '开头 3 秒内不续播（当作从头）');
-  eq(P.resumeTarget(view, null, 0).index, 0, '没有记录 → 第一首');
-  eq(P.resumeTarget([], { path: 'a', position: 9 }, 0).index, 0, '空视图不炸');
+  eq(P.resumeTarget(view, { path: 'a', position: 2 }, null).pos, 0, '开头 3 秒内不续播（当作从头）');
+  eq(P.resumeTarget(view, { path: 'c', position: 2 }, 0).pos, 0, '--start 0 明确从头放（不被当成没给）');
+  eq(P.resumeTarget(view, null, null).index, 0, '没有记录 → 第一首');
+  eq(P.resumeTarget([], { path: 'a', position: 9 }, null).index, 0, '空视图不炸');
+  if (process.platform === 'win32') {
+    const abs = path.resolve('x.mp3');
+    const v2 = [{ path: abs.toUpperCase() }];
+    eq(P.resumeTarget(v2, { path: abs.toLowerCase(), position: 30 }, null).found, true, '路径大小写不同也能续播');
+  }
 
   // playStateRecord：只算要写什么，不碰磁盘
   const b = makeStub();
@@ -622,6 +696,61 @@ console.log('\n== 渲染宽度 ==');
     ok(firstListRow < 0 || progIdx < firstListRow, `${cols} 列进度条在列表上方，没被遮挡`,
       `进度第 ${progIdx + 1} 行，列表第 ${firstListRow + 1} 行`);
   }
+}
+
+console.log('\n== 窄屏、长目录名与空列表（回归） ==');
+{
+  // 这组是过去顶穿右栏/把提示条挤掉的现场：长 relDir 的 [标签]、多组组头、
+  // 20 列堆叠、10 行终端、没有歌词的空列表。
+  const strip = (s) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+  const stub = makeStub();
+  P.setBackend(stub);
+  const saved = { songs: P.state.songs, dirs: P.state.dirs, view: P.state.view, sel: P.state.sel, playing: P.state.playing, mode: P.state.viewMode, lrc: P.state.lrc, filter: P.state.dirFilter };
+  const songs = [];
+  const dirs = [{ name: '(根目录)', count: 0 }];
+  for (let g = 0; g < 6; g++) {
+    const top = '很长很长很长的一级分类' + g;
+    const rel = top + path.sep + '很长很长很长的二级分类';
+    for (let i = 0; i < 2; i++) {
+      songs.push({ path: `X:/m/${g}/${i}.mp3`, name: 'n' + i, base: 'n' + i, relDir: rel, meta: { duration: 200, title: '一个特别特别长的歌曲名字用来测试截断' + i } });
+    }
+    dirs.push({ name: top, count: 0 }, { name: rel, count: 2 });
+  }
+  P.state.songs = songs;
+  P.state.view = songs;
+  P.state.dirs = dirs;
+  P.state.sel = 1;
+  P.state.playing = songs[1];
+  P.state.lrc = null;
+  P.state.filter = '';
+  P.state.dirFilter = '';
+  P.setFullRedraw(true);
+  const frame = (cols, rows, mode) => {
+    Object.defineProperty(process.stdout, 'columns', { value: cols, configurable: true });
+    Object.defineProperty(process.stdout, 'rows', { value: rows, configurable: true });
+    P.state.viewMode = mode;
+    const chunks = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (s) => { chunks.push(String(s)); return true; };
+    try { P.render(); } finally { process.stdout.write = orig; }
+    return chunks.join('').split('\r\n');
+  };
+
+  for (const cols of [100, 80, 60, 40, 20]) {
+    for (const rows of [24, 10]) {
+      for (const mode of ['list', 'lyrics']) {
+        const lines = frame(cols, rows, mode);
+        const over = lines.filter((l) => U.width(strip(l)) > cols);
+        ok(over.length === 0, `${cols}×${rows} ${mode}：长目录/组头不超宽`,
+          over.length ? `超宽 ${U.width(strip(over[0]))}：${strip(over[0]).slice(0, 30)}` : '');
+        ok(lines.length === rows, `${cols}×${rows} ${mode}：整帧正好 ${rows} 行`, `${lines.length} 行`);
+        ok(strip(lines[lines.length - 1]).includes('空格'), `${cols}×${rows} ${mode}：提示条仍在最后一行`,
+          `最后一行: ${strip(lines[lines.length - 1]).trim().slice(0, 20)}`);
+      }
+    }
+  }
+  Object.assign(P.state, saved);
+  P.state.filter = saved.filter || '';
 }
 
 console.log('\n== 差分重绘 ==');
@@ -871,7 +1000,9 @@ console.log('\n== 列表按文件夹分组 ==');
 
 // 异步块（磁盘缓存要等 Promise）跑完再汇总
 (asyncChecks || Promise.resolve()).then(() => {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  // Windows 上偶尔会有句柄还没放掉（杀毒扫描、上一段的 ffprobe 子进程），rm 会 EPERM；
+  // 重试几次比让整套测试挂在一个清理动作上强
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   console.log('\n== 歌词索引增量重建 ==');
   {
     const tmpLrc = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-lrc-inc-'));

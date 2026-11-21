@@ -97,6 +97,7 @@ const state = {
   message: '',
   messageAt: 0,
   scanning: false,
+  loading: false,     // playSong 正在等元数据/后端载入；这段窗口里 backend.file 还是上一首
   dirty: true,
 };
 
@@ -167,7 +168,15 @@ function rescan(keepPlaying = true) {
   const selBefore = state.view[state.sel] ? state.view[state.sel].path : null;
 
   const prevPlaying = keepPlaying ? state.playing : null;
-  state.songs = list.map((f) => ({ ...f, id: f.path }));
+  // 按 path 复用旧对象：新增/删掉几首不该让整库已探测的 meta 一起丢。
+  // 同 path 但 size/mtime 变了才重建，并让 probe 的缓存也忘掉（否则同一路径换了文件会读到旧时长）
+  const byPath = new Map(prev.map((s) => [s.path, s]));
+  state.songs = list.map((f) => {
+    const old = byPath.get(f.path);
+    if (old && old.size === f.size && Math.abs(old.mtime - f.mtime) < 1) return old;
+    if (old) probe.forget(f.path);
+    return { ...f, id: f.path };
+  });
   rebuildDirs();
   applyFilter();
 
@@ -347,9 +356,12 @@ function loadLyricsFor(song) {
 
 
 // ---------------- 播放 ----------------
-// loadOpts 透传给后端的 load()：{ paused: true } = 载入但不开始出声（启动时用）
+// loadOpts 透传给后端的 load()：{ paused: true } = 载入但不开始出声（启动时用）；
+// follow:false = 自动切歌，不要把这个位置的光标拽回正在播放那首
+let loadSeq = 0;   // 每次 playSong 自增；await 回来发现不是最新一次，就别再往 state 上写
 async function playSong(song, startSec = 0, loadOpts = {}) {
   if (!song) return;
+  const gen = ++loadSeq;
   // 换歌前先把上一首听到哪了落盘，这样退出/崩溃都不丢进度
   if (state.playing && state.playing.path !== song.path) savePlayState(true);
   // 上次停在半路的那首歌：第一次播它时从保存的位置接上
@@ -358,23 +370,32 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
     state.resume = null;
   }
   state.playing = song;
+  state.loading = true;
   state.lrc = null;
   state.lrcIdx = -1;
   state.dirty = true;
   if (!song.meta) {
     // 同上：探测失败不留在 song.meta 上，否则这首歌永久停在「读取中…」、时长恒为 0
-    const m = await probe.probe(FFPROBE, song.path);
+    let m = null;
+    // 正常探测不会抛（失败也是 resolve 成 { ok:false }），但别赌：真抛了也不能让播放器卡死
+    try { m = await probe.probe(FFPROBE, song.path); } catch { m = null; }
+    if (gen !== loadSeq) return;   // 等探测的时候用户又切歌了：这次的结果作废
     if (m && m.ok) { song.meta = m; song.metaFail = 0; }
     else { song.meta = null; song.metaFail = (song.metaFail || 0) + 1; }
     song.metaPending = false;
   }
+  if (gen !== loadSeq) return;
   const dur = (song.meta && song.meta.duration) || 0;
-  const vi = state.view.findIndex((s) => s.path === song.path);
-  if (vi >= 0) state.sel = vi;
+  // 自动切歌不拉光标：用户可能正翻到很远的地方找歌，一刷新就被拽回来（和 rescan 的约定一致）
+  if (loadOpts.follow !== false) {
+    const vi = state.view.findIndex((s) => s.path === song.path);
+    if (vi >= 0) state.sel = vi;
+  }
   loadLyricsFor(song);
   try {
     await backend.load(song.path, dur, startSec, loadOpts);
   } catch (e) {
+    if (gen !== loadSeq) return;
     // mpv 起不来就自动降级到 ffplay，别让一次后端故障把整个播放器弄崩
     if (state.backendName === 'mpv' && opts.backend !== 'ffplay') {
       switchToFfplay('mpv 起不来，已切到 ffplay：' + e.message.slice(0, 70));
@@ -386,7 +407,16 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
     } else {
       say('播放失败：' + e.message.slice(0, 90), 8000);
     }
+  } finally {
+    // 只有最后一次调用才有资格把 loading 放掉，否则会把后面那次载入标记成已完成
+    if (gen === loadSeq) state.loading = false;
   }
+}
+
+// 调用处统一走这里：playSong 是 async，界面里没人 await，至少要保证 reject 不变成
+// unhandledRejection（Node 15+ 会直接结束进程）
+function startSong(song, startSec = 0, loadOpts = {}) {
+  playSong(song, startSec, loadOpts).catch((e) => say('播放出错：' + ((e && e.message) || e), 5000));
 }
 
 function attachBackendHandlers() {
@@ -490,7 +520,8 @@ function playNext(delta, fromEnd = false) {
     return;
   }
   if (!state.view[i]) return;
-  playSong(state.view[i], 0);
+  // fromEnd（播完自动切）不移动光标；手动 n/p 才跟过去
+  startSong(state.view[i], 0, { follow: !fromEnd });
 }
 
 // ---------------- 渲染（实现在 lib/render.js） ----------------
@@ -551,9 +582,11 @@ function handleGlobalKey(buf) {
   switch (buf) {
     case 'q': case KEY.ctrlC: quit(); return true;
     case ' ':
+      // 载入那几百毫秒里 backend.file 还是上一首，这时 toggle 会操作错歌
+      if (state.loading) { say('正在载入，请稍等…', 900); state.dirty = true; return true; }
       // 已经载入就切换播放/暂停；还没开始（比如刚启动）就先播选中这首
       if (backend && backend.file) backend.toggle();
-      else if (state.view[state.sel]) playSong(state.view[state.sel], 0);
+      else if (state.view[state.sel]) startSong(state.view[state.sel], 0);
       state.dirty = true;
       return true;
     case KEY.esc: state.viewMode = state.viewMode === 'list' ? 'lyrics' : 'list'; state.dirty = true; return true;
@@ -597,7 +630,7 @@ function handleActionKey(buf) {
     case '+': case '=': if (!backend) break; backend.setVolume(backend.volume + 5); say(`音量 ${backend.volume}`, 900); savePlayState(); break;
     case '-': case '_': if (!backend) break; backend.setVolume(backend.volume - 5); say(`音量 ${backend.volume}`, 900); savePlayState(); break;
     case '\r': case '\n':
-      if (state.view[state.sel]) playSong(state.view[state.sel], 0);
+      if (state.view[state.sel]) startSong(state.view[state.sel], 0);
       break;
     default: break;
   }
@@ -623,11 +656,17 @@ function splitKeys(chunk) {
         if (chunk.startsWith(sq, i)) { keys.push(sq); i += sq.length; matched = true; break; }
       }
       if (matched) continue;
-      // 未知转义序列：吞到字母为止
-      let j = i + 1;
-      if (chunk[j] === '[') { j++; while (j < chunk.length && /[0-9;]/.test(chunk[j])) j++; }
+      // 只吞掉 ESC [ ... 这种 CSI 序列（Ctrl+方向键之类，本程序不认）。
+      // 不能把它当成单独的 Esc 发出去——否则按 Ctrl+→ 会意外切视图、按完再多吃一个字符。
+      if (chunk[i + 1] === '[') {
+        let j = i + 2;
+        while (j < chunk.length && /[0-9;?]/.test(chunk[j])) j++;
+        i = j < chunk.length ? j + 1 : j;   // 连终止字母一起吞掉
+        continue;
+      }
+      // 单独一个 Esc（或 Esc 后跟普通字符）：Esc 本身有效，后面的字符照常处理
       keys.push('\x1b');
-      i = Math.min(chunk.length, j + 1);
+      i++;
       continue;
     }
     keys.push(chunk[i]);
@@ -647,7 +686,7 @@ function tick() {
   const msgAlive = state.message && now < state.messageAt;
   if (state.dirty || playing || msgAlive || now - lastIdleRender > 1000) {
     if (!state.dirty && !playing && !msgAlive) lastIdleRender = now;
-    try { render(); } catch (e) {
+    try { render(); renderErrorLogged = false; } catch (e) {
       // 渲染异常不致命，但第一次得留条线索：否则接缝出问题时只是一直不刷新，查不出来
       if (!renderErrorLogged) {
         renderErrorLogged = true;
@@ -677,7 +716,10 @@ function watchDirs() {
     try {
       lrcWatcher = fs.watch(d, { recursive: true }, () => { debounceLrc(); });
       lrcWatcher.on('error', () => {});
-      break; // 只盯第一个能盯上的目录，避免句柄过多
+      // 只盯第一个能盯上的目录（避免句柄过多），但要让用户知道其余目录不会热更新，
+      // 否则存了 .lrc 没反应，还以为坏了
+      if (lrcDirs.length > 1) say('歌词热更新只监视 ' + d + '，其余目录重启后生效', 4000);
+      break;
     } catch { /* ignore */ }
   }
 }
@@ -753,7 +795,10 @@ function handleOneShotOptions() {
   }
   if (opts.setDir) {
     const d = path.resolve(opts.setDir);
-    if (!fs.existsSync(d) || !fs.statSync(d).isDirectory()) { console.error('不是有效目录: ' + d); process.exit(1); }
+    // existsSync 通过之后 statSync 仍可能因为权限/竞态抛错，别让它裸着炸
+    let okDir = false;
+    try { okDir = fs.statSync(d).isDirectory(); } catch { okDir = false; }
+    if (!okDir) { console.error('不是有效目录: ' + d); process.exit(1); }
     saveConfig({ musicDir: d });
     console.log('默认音乐目录已设为：' + d);
     console.log('以后直接运行 node player.js（或双击 play.cmd）就会用它。');
@@ -861,7 +906,7 @@ function startTui(rt) {
 
   // 启动就载入，但**先不播**：停在上次那个位置（或 0）的暂停状态，
   // 按空格才开始出声 —— 免得一开窗口就突然放歌。
-  if (state.view.length) playSong(state.view[rt.index] || state.view[0], opts.start || 0, { paused: true });
+  if (state.view.length) startSong(state.view[rt.index] || state.view[0], opts.start || 0, { paused: true });
 
   watchDirs();
   state.dirty = true;
@@ -906,7 +951,7 @@ async function main() {
   rescan(false);
   state.sel = 0;
   // 恢复上次：回到那首歌、那个位置（--start 优先）
-  const rt = resumeTarget(state.view, cfg.last, opts.startSet ? opts.start : 0);
+  const rt = resumeTarget(state.view, cfg.last, opts.startSet ? opts.start : null);
   state.sel = rt.index;
   if (rt.found && rt.pos > 0) {
     state.resume = { path: state.view[rt.index].path, position: rt.pos };
