@@ -16,6 +16,7 @@ const path = require('path');
 // （无 shell 依赖，全部走 spawn / worker）
 
 const { scan } = require('./lib/library');
+const remoteLib = require('./lib/remote');
 const probe = require('./lib/probe');
 const lyrics = require('./lib/lyrics');
 const { FfplayBackend } = require('./lib/backend');
@@ -58,6 +59,10 @@ function parseArgs(argv) {
     else if (a === '--mpv') { const v = argv[++i]; if (v) o.mpv = v; }
     else if (a === '--mode' || a === '-m') o.playMode = String(argv[++i] || '').toLowerCase();
     else if (a === '--set-dir') { const v = argv[++i]; if (v) o.setDir = v; }
+    else if (a === '--set-remote') { const v = argv[++i]; if (v) o.setRemote = v; }
+    else if (a === '--remote') { const v = argv[++i]; if (v) o.remote = v; }
+    else if (a === '--remote-token') { const v = argv[++i]; if (v) o.remoteToken = v; }
+    else if (a === '--no-remote-mp3') o.remoteMp3 = false;
     else if (a === '--show-config') o.showConfig = true;
     else if (a === '--forget') o.forget = true;
     else if (a === '--help' || a === '-h') o.help = true;
@@ -78,6 +83,9 @@ function findTool(name) {
 // ---------------- 状态 ----------------
 const state = {
   songs: [],
+  localSongs: [],   // 本地扫描结果（按 r 切库时换回来）
+  remoteSongs: [],  // 远程库（/api/list 抓的），没配置就是空
+  lib: 'local',     // local | remote
   view: [],
   sel: 0,
   playing: null,
@@ -149,11 +157,12 @@ function rescan(keepPlaying = true) {
   state.scanning = true;
   state.dirty = true;
 
-  const list = scan(opts.dir, { recursive: opts.recursive });
+  // 本地库：远程库的列表由启动时一次性抓好，rescan 只重扫本地目录
+  const list = opts.dir ? scan(opts.dir, { recursive: opts.recursive }) : [];
 
   // 先看文件有没有真的变。改一个 .lrc 也会连带触发这里（歌词目录常放在曲库里面），
   // 而重建 186 个对象会丢掉已探测的元数据、重算视图、还得把光标位置找回来——全是白干。
-  const prev = state.songs;
+  const prev = state.localSongs;
   // prev.length > 0：首扫（state.songs 还空着）必须完整走一遍，别被"没变"挡在门外
   const same = prev.length > 0 && prev.length === list.length && list.every((f, i) => {
     const p = prev[i];
@@ -171,14 +180,17 @@ function rescan(keepPlaying = true) {
   // 按 path 复用旧对象：新增/删掉几首不该让整库已探测的 meta 一起丢。
   // 同 path 但 size/mtime 变了才重建，并让 probe 的缓存也忘掉（否则同一路径换了文件会读到旧时长）
   const byPath = new Map(prev.map((s) => [s.path, s]));
-  state.songs = list.map((f) => {
+  state.localSongs = list.map((f) => {
     const old = byPath.get(f.path);
     if (old && old.size === f.size && Math.abs(old.mtime - f.mtime) < 1) return old;
     if (old) probe.forget(f.path);
     return { ...f, id: f.path };
   });
-  rebuildDirs();
-  applyFilter();
+  if (state.lib === 'local') {
+    state.songs = state.localSongs;
+    rebuildDirs();
+    applyFilter();
+  }
 
   // 选中位置跟着「那首歌」走，而不是跟着下标走。
   // 也**不能**拉回正在播放那首——用户可能正翻到很远的地方找歌，一刷新就被拽回来。
@@ -188,9 +200,12 @@ function rescan(keepPlaying = true) {
   }
 
   if (prevPlaying) {
-    const idx = state.songs.findIndex((s) => s.path === prevPlaying.path);
-    if (idx >= 0) {
-      state.playing = state.songs[idx];
+    // 播放中的歌可能属于「另一个库」（比如在本地库里播着歌、切到远程库再触发 rescan），
+    // 所以要两个列表都找，不能只在当前 songs 里找——否则会被误判成「已被移除」而停播。
+    const alive = state.localSongs.find((s) => s.path === prevPlaying.path)
+      || state.remoteSongs.find((s) => s.path === prevPlaying.path);
+    if (alive) {
+      state.playing = alive;
     } else {
       state.playing = null;
       state.lrc = null;
@@ -285,6 +300,28 @@ function cycleDir(step) {
   state.dirty = true;
 }
 
+// 本地库 / 远程库切换：两边的列表都已在内存里，切过去只是换 songs 再重建分类
+function switchLib() {
+  const other = state.lib === 'local' ? 'remote' : 'local';
+  if (other === 'remote' && !state.remoteSongs.length) {
+    say(opts.remote ? '远程库没连上（检查地址 / token，或服务是否在跑）' : '没有配置远程库（用 tp --set-remote <地址> 设置）', 3000);
+    return;
+  }
+  if (other === 'local' && !state.localSongs.length) {
+    say('本地库是空的', 2000);
+    return;
+  }
+  state.lib = other;
+  state.songs = other === 'remote' ? state.remoteSongs : state.localSongs;
+  state.dirFilter = null;
+  state.filter = '';
+  rebuildDirs();
+  applyFilter();
+  state.sel = 0;
+  say(other === 'remote' ? `已切到远程库（${state.songs.length} 首）` : `已切回本地库（${state.songs.length} 首）`, 2500);
+  state.dirty = true;
+}
+
 // 背景补齐元数据（并发 3）：只探「当前播放 + 可见窗口附近」，不一次性扫全库
 // 158 首的库全量探要起 158 个 ffprobe；配合磁盘缓存，第二次启动 0 次
 function kickMeta() {
@@ -296,7 +333,7 @@ function kickMeta() {
   let added = 0;
   for (const s of want) {
     // 探失败也算「还没到手」，可以再试一次；但别无限重试——坏文件会让 ffprobe 每 0.5 秒起一次
-    if (!s.meta && !s.metaPending && (s.metaFail || 0) < 3) {
+    if (!s.meta && !s.metaPending && !s.url && (s.metaFail || 0) < 3) {
       s.metaPending = true;
       metaQueue.push(s);
       added++;
@@ -374,7 +411,7 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
   state.lrc = null;
   state.lrcIdx = -1;
   state.dirty = true;
-  if (!song.meta) {
+  if (!song.meta && !song.url) {
     // 同上：探测失败不留在 song.meta 上，否则这首歌永久停在「读取中…」、时长恒为 0
     let m = null;
     // 正常探测不会抛（失败也是 resolve 成 { ok:false }），但别赌：真抛了也不能让播放器卡死
@@ -392,15 +429,16 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
     if (vi >= 0) state.sel = vi;
   }
   loadLyricsFor(song);
+  const src = song.url || song.path;   // 远程库：mpv 直接拉转码流
   try {
-    await backend.load(song.path, dur, startSec, loadOpts);
+    await backend.load(src, dur, startSec, loadOpts);
   } catch (e) {
     if (gen !== loadSeq) return;
     // mpv 起不来就自动降级到 ffplay，别让一次后端故障把整个播放器弄崩
     if (state.backendName === 'mpv' && opts.backend !== 'ffplay') {
       switchToFfplay('mpv 起不来，已切到 ffplay：' + e.message.slice(0, 70));
       try {
-        await backend.load(song.path, dur, startSec, loadOpts);
+        await backend.load(src, dur, startSec, loadOpts);
       } catch (e2) {
         say('连 ffplay 也失败了：' + e2.message.slice(0, 60), 8000);
       }
@@ -621,6 +659,7 @@ function handleActionKey(buf) {
     case 'k': state.sel = Math.max(0, state.sel - 1); state.dirty = true; break;
     case 'n': playNext(1); break;
     case 'p': playNext(-1); break;
+    case 'r': switchLib(); break;
     case 'm': cyclePlayMode(1); break;
     case 'M': cyclePlayMode(-1); break;
     case 'g': state.sel = 0; state.dirty = true; break;
@@ -700,6 +739,7 @@ function tick() {
 }
 
 function watchDirs() {
+  if (!opts.dir) return;   // 没有本地库可监视
   const optsFs = { recursive: opts.recursive };
   try {
     watcher = fs.watch(opts.dir, optsFs, (evt, filename) => {
@@ -804,6 +844,15 @@ function handleOneShotOptions() {
     console.log('以后直接运行 node player.js（或双击 play.cmd）就会用它。');
     process.exit(0);
   }
+  if (opts.setRemote) {
+    if (!opts.remoteToken) { console.error('用 --set-remote 时还要给 --remote-token <token>'); process.exit(1); }
+    const u = String(opts.setRemote);
+    if (!/^https?:\/\//i.test(u)) { console.error('远程地址要以 http:// 或 https:// 开头: ' + u); process.exit(1); }
+    saveConfig({ remoteBase: u.replace(/\/+$/, ''), remoteToken: opts.remoteToken });
+    console.log('远程库已设为：' + u);
+    console.log('以后直接运行 tp，本地库和远程库都在；按 r 在两者之间切换。');
+    process.exit(0);
+  }
   if (opts.help) {
     console.log('term-player —— 终端音乐播放器（零依赖 Node，需要 PATH 里有 ffplay / ffprobe）');
     console.log('');
@@ -818,6 +867,10 @@ function handleOneShotOptions() {
     console.log('  --mpv <路径>            指定 mpv / mpv.net 可执行文件');
     console.log('  --lyrics-lines <行数>   固定歌词区高度');
     console.log('  --set-dir <目录>        记住默认音乐目录，以后直接 node player.js');
+    console.log('  --remote <URL>          连远程库（share-music 服务），和本地库并存，按 r 切换');
+    console.log('  --remote-token <token>  远程库的访问 token');
+    console.log('  --no-remote-mp3         远程直接播原文件（默认拉 192k 转码流，省流量）');
+    console.log('  --set-remote <URL>      把远程库记进配置（配合 --remote-token）');
     console.log('  --show-config           打印当前配置');
     console.log('  --forget                忘掉上次播放进度（其它配置不变）');
     console.log('  --selftest              非交互自检：扫描 / 元数据 / 后端');
@@ -845,10 +898,14 @@ function mergeConfigIntoOpts(cfg) {
   if (cfg.viewMode === 'list' || cfg.viewMode === 'lyrics') state.viewMode = cfg.viewMode;
   // 上次停在哪个分类就还回哪个（非字符串一律忽略，防止配置被手工改坏）
   if (typeof cfg.dirFilter === 'string' && cfg.dirFilter) state.dirFilter = cfg.dirFilter;
+  // 远程库：命令行没给就用配置里记的
+  if (!opts.remote && typeof cfg.remoteBase === 'string' && cfg.remoteBase) opts.remote = cfg.remoteBase;
+  if (!opts.remoteToken && typeof cfg.remoteToken === 'string' && cfg.remoteToken) opts.remoteToken = cfg.remoteToken;
 }
 
 // 目录：命令行 > 配置 > 在终端里问一句；问出来的存进配置
 async function ensureMusicDir() {
+  if (!opts.dir && opts.remote) return;   // 只配了远程库，没有本地目录要查
   if (!opts.dir) {
     if (!process.stdin.isTTY) {
       console.log('用法: node player.js <音乐目录> [--lyrics <歌词目录>]... [--no-recursive] [--volume 80] [--start 秒]');
@@ -927,14 +984,29 @@ async function main() {
     process.exit(0);
   }
 
+  // 远程库：配了就抓一份列表，和本地库并存，运行中按 r 切换
+  if (opts.remote) {
+    try {
+      state.remoteSongs = await remoteLib.scanList({
+        base: opts.remote,
+        token: opts.remoteToken,
+        mp3: opts.remoteMp3 !== false,
+      });
+      console.log(`远程库：${state.remoteSongs.length} 首（${opts.remote}）`);
+    } catch (e) {
+      console.error('连不上远程库：' + e.message);
+      state.remoteSongs = [];
+    }
+  }
+
   await ensureMusicDir();
 
-  lrcDirs = resolveLyricDirs(opts.dir);
+  lrcDirs = opts.dir ? resolveLyricDirs(opts.dir) : [];
   // 元数据磁盘缓存：放在 config.json 旁边，删掉也不影响功能（只是下次要重探）
   try { probe.openDisk(path.join(__dirname, 'meta-cache.json')); } catch { /* 没有也能跑 */ }
 
   createBackend();
-  rebuildLyricsIndex();
+  if (opts.dir) rebuildLyricsIndex();   // 远程歌没有本地歌词文件
 
   // 自检/排版测试是工具，不是用户在用：别把伪造的播放进度写进用户的 config.json
   if (opts.rendertest || opts.selftest) CFG.setPersist(false);
@@ -949,6 +1021,13 @@ async function main() {
   }
 
   rescan(false);
+  // 只有远程库（没配本地目录或本地目录空）时直接进远程
+  if (!state.localSongs.length && state.remoteSongs.length) {
+    state.lib = 'remote';
+    state.songs = state.remoteSongs;
+    rebuildDirs();
+    applyFilter();
+  }
   state.sel = 0;
   // 恢复上次：回到那首歌、那个位置（--start 优先）
   const rt = resumeTarget(state.view, cfg.last, opts.startSet ? opts.start : null);
@@ -982,6 +1061,7 @@ if (require.main === module) {
     selftestCtx,   // 供单测断言字段完整性（少一个只会让 --selftest 崩，很难发现）
     progressBar,
     cycleDir,
+    switchLib,
     rebuildDirs,
     inDir,
     rescan,

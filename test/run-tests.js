@@ -263,6 +263,25 @@ console.log('\n== 刷新后光标位置 ==');
   P.rescan(true);
 }
 
+// 播放中的歌属于「另一个库」时，rescan 不能把它当成已删掉而停播（本地播着歌 → 切到远程库 → 本地文件变了）
+{
+  P.rescan(false);
+  const remoteSong = { path: 'remote:/x.mp3', url: 'http://h/media?path=x&t=t', base: 'x', ext: '.mp3', relDir: '', size: 1, mtime: 0 };
+  const savedPlaying = P.state.playing;
+  const savedRemote = P.state.remoteSongs;
+  const savedLib = P.state.lib;
+  P.state.remoteSongs = [remoteSong];
+  P.state.lib = 'local';
+  P.state.playing = remoteSong;
+  P.state.songs[0].size = -1;               // 强制本地库真走重建
+  P.rescan(true);
+  eq(P.state.playing, remoteSong, '本地 rescan 不会把正在播的远程歌当成已移除');
+  P.state.playing = savedPlaying;
+  P.state.remoteSongs = savedRemote;
+  P.state.lib = savedLib;
+  P.rescan(true);
+}
+
 console.log('\n== 分类切换 ==');
 {
   P.state.dirFilter = null;
@@ -398,8 +417,89 @@ console.log('\n== 播放模式 ==');
   P.state.shuffleDeck = [];
 }
 
+console.log('\n== 远程库 song 形状 ==');
+const remoteMod = require('../lib/remote');
+{
+  const s = remoteMod.toSong('http://h:1/base/', 'tok', true, '中V/眠', { name: '歌.flac', size: 1234, path: '中V/眠/歌.flac' });
+  eq(s.path, 'remote:/中V/眠/歌.flac', '远程路径带 remote:/ 前缀');
+  eq(s.relDir, path.join('中V', '眠'), '远程 relDir 用系统路径分隔符');
+  eq(s.base, '歌', '远程 base 去掉扩展名');
+  eq(s.ext, '.flac', '远程扩展名小写');
+  eq(s.size, 1234, '远程 size 取自 API');
+  ok(/\/media\?path=.*&mp3=1&t=tok$/.test(s.url), '远程 url 带转码参数与 token', s.url);
+  const raw = remoteMod.toSong('http://h:1', 'tok', false, '', { name: 'a.mp3', size: 1, path: 'a.mp3' });
+  ok(!/mp3=1/.test(raw.url), '关掉转码时 url 不带 mp3=1');
+  eq(raw.relDir, '', '根目录的 relDir 为空串');
+}
+
+console.log('\n== 本地库 / 远程库切换 ==');
+{
+  const local = [
+    { path: path.join('D:', 'Music', '本地A.mp3'), base: '本地A', ext: '.mp3', relDir: '流行', size: 1, mtime: 0 },
+    { path: path.join('D:', 'Music', '本地B.mp3'), base: '本地B', ext: '.mp3', relDir: '流行', size: 1, mtime: 0 },
+  ];
+  const remote = [
+    { path: 'remote:/中V/甲.flac', url: 'http://h/media?path=a&mp3=1&t=t', base: '甲', ext: '.flac', relDir: '中V', size: 9, mtime: 0 },
+    { path: 'remote:/中V/眠/乙.flac', url: 'http://h/media?path=b&mp3=1&t=t', base: '乙', ext: '.flac', relDir: path.join('中V', '眠'), size: 9, mtime: 0 },
+  ];
+  const saved = {
+    songs: P.state.songs, local: P.state.localSongs, remote: P.state.remoteSongs,
+    lib: P.state.lib, dirs: P.state.dirs, view: P.state.view, dirFilter: P.state.dirFilter,
+  };
+  P.state.lib = 'local';
+  P.state.localSongs = local;
+  P.state.remoteSongs = remote;
+  P.state.songs = local;
+  P.state.dirFilter = null;
+  P.rebuildDirs();
+  P.applyFilter();
+
+  eq(P.state.lib, 'local', '启动默认在本地库');
+  ok(P.state.dirs.some((d) => d.name === '流行'), '本地库的分类来自本地歌');
+
+  P.switchLib();
+  eq(P.state.lib, 'remote', 'switchLib 切到了远程库');
+  ok(P.state.songs === remote, '切库后 songs 换成远程数组（原对象，不复制）');
+  eq(P.state.songs.length, 2, '远程歌一首不少');
+  ok(P.state.dirs.some((d) => d.name === '中V'), '远程库的分类来自远程歌');
+  ok(P.state.dirs.some((d) => d.name === path.join('中V', '眠')), '远程库也有多级分类');
+  ok(P.helpItems().some(([k, d]) => k === 'r' && d === '本地'), '远程库里提示 r 回本地');
+
+  // 标题与列表表头都要写「远程库」，不能还写本地目录名
+  P.state.viewMode = 'list';   // 分类树只画在列表视图
+  Object.defineProperty(process.stdout, 'columns', { value: 90, configurable: true });
+  Object.defineProperty(process.stdout, 'rows', { value: 24, configurable: true });
+  P.setFullRedraw(true);
+  const chunks = [];
+  const orig = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (s) => { chunks.push(String(s)); return true; };
+  try { P.render(); } finally { process.stdout.write = orig; }
+  const lines = chunks.join('').split(/\r?\n/).map((l) => l.replace(/\x1b\[[0-9;]*m/g, ''));
+  ok(lines.some((l) => l.includes('♪ 远程库')), '标题显示「远程库」', lines.find((l) => l.includes('♪')) || '');
+  ok(lines.some((l) => l.includes('远程库 2')), '分类树根节点写「远程库 2」');
+
+  P.switchLib();
+  eq(P.state.lib, 'local', '再切一次回到本地库');
+  ok(P.state.songs === local, '回到本地后 songs 换回本地数组');
+  ok(!P.state.dirs.some((d) => d.name === '中V'), '本地库里没有远程分类');
+
+  P.state.remoteSongs = [];
+  P.switchLib();
+  eq(P.state.lib, 'local', '没配远程库时 r 不切换');
+
+  Object.assign(P.state, {
+    songs: saved.songs, localSongs: saved.local, remoteSongs: saved.remote,
+    lib: saved.lib, dirs: saved.dirs, view: saved.view, dirFilter: saved.dirFilter,
+  });
+  P.rebuildDirs();
+  P.applyFilter();
+}
+
 console.log('\n== 元数据磁盘缓存 ==');
 const asyncChecks = (async () => {
+  let rejected = null;
+  try { await remoteMod.scanList({ base: 'http://127.0.0.1:1' }); } catch (e) { rejected = e.message; }
+  ok(rejected && /token/.test(rejected), '远程库缺 token 时直接报错', rejected || '');
   const probeMod = require('../lib/probe');
   const cacheFile = path.join(tmp, 'meta-cache.json');
   const f = path.join(tmp, 'music', '01. A歌.mp3');
