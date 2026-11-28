@@ -1153,6 +1153,14 @@ console.log('\n== 列表按文件夹分组 ==');
     lyrics.clearIndexCache();
   }
 
+  console.log('\n== 导出面（少一个导出，调用方只会拿到 undefined，不会报错）==');
+  {
+    const surface = (o) => Object.keys(o).sort().join(',');
+    eq(surface(require('../lib/paths')), 'pathKey', 'paths.js 只导出 pathKey');
+    eq(surface(require('../lib/remote')), 'scanList,toSong', 'remote.js 导出 scanList / toSong');
+    eq(surface(require('../lib/library')), 'AUDIO_EXT,scan', 'library.js 导出 scan / AUDIO_EXT');
+  }
+
   console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);
   if (fail) { for (const f of failures) console.log('  - ' + f); process.exit(1); }
   process.exit(0);

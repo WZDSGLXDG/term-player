@@ -123,7 +123,7 @@ node player.js "$Music" --selftest                                    # 非交�
 node player.js "$Music" --rendertest                                  # 打印一帧并检查排版
 $env:TP_COLS=80; node player.js "$Music" --rendertest                 # 模拟 80x24 终端再看一遍排版
 node player.js "$Music" --mode shuffle                                # 播放模式：all/one/shuffle
-node test/run-tests.js                                                # 367 项单元测试
+node test/run-tests.js                                                # 370 项单元测试
 node player.js "$Music" --backend mpv --mpv "<mpv.exe 路径>"           # 指定播放器
 node player.js "$Music" --backend ffplay                              # 强制回退到 ffplay
 node player.js "$Music" --lyrics-lines 8                              # 歌词固定 8 行
@@ -471,7 +471,7 @@ term-player/
 │  ├─ toolsearch.js   在 PATH 与常见安装位置里找可执行文件（ffprobe / mpv 共用）
 │  ├─ hide-window.ps1 把 mpv.net 的 GUI 窗口藏掉（mpv.exe 无窗口，调用无害）
 │  └─ check-window.ps1 数一个进程有几个可见窗口（排障用）
-└─ test/              367 项零依赖单元测试 + 格式/匹配/窗口自检
+└─ test/              370 项零依赖单元测试 + 格式/匹配/窗口自检
 ```
 
 ## 移动文件夹 / 换机器
@@ -546,7 +546,7 @@ tp                      # 新终端里直接可用
 ## 自检
 
 ```powershell
-node test/run-tests.js              # 367 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换
+node test/run-tests.js              # 370 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换/导出面
 node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、seek、暂停、文件监视
 ```
 

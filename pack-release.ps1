@@ -1,13 +1,17 @@
 # Build a clean, distributable zip of term-player.
 #   powershell -ExecutionPolicy Bypass -File pack-release.ps1
+#   powershell -ExecutionPolicy Bypass -File pack-release.ps1 -NoDocs
 # Includes: player.js lib\ test\ play.cmd install-tp.cmd README.md LICENSE CONTRIBUTORS.md docs\
+#   -NoDocs: skip docs\ (the two screenshots, ~3.4 MB) for a small update zip
 # Excludes: config.json (user data: music dir + play progress), meta-cache.json (local ffprobe cache)
+param([switch]$NoDocs)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ver = (Get-Date).ToString('yyyyMMdd')
-$stage = Join-Path $env:TEMP "tp-release-$ver"
+$suffix = if ($NoDocs) { '-nodocs' } else { '' }
+$stage = Join-Path $env:TEMP "tp-release-$ver$suffix"
 $dist = Join-Path $root 'dist'
-$zip = Join-Path $dist "term-player-$ver.zip"
+$zip = Join-Path $dist "term-player-$ver$suffix.zip"
 
 if (-not (Test-Path (Join-Path $root 'player.js'))) { throw "player.js not found next to pack-release.ps1" }
 
@@ -23,7 +27,8 @@ Copy-Item (Join-Path $root 'README.md') $dest
 Copy-Item (Join-Path $root 'LICENSE') $dest
 Copy-Item (Join-Path $root 'CONTRIBUTORS.md') $dest
 # docs\ 是 README 里两张界面截图的相对路径；不带上的话解压后 README 全是坏图
-Copy-Item (Join-Path $root 'docs') (Join-Path $dest 'docs') -Recurse
+# -NoDocs 用于给已经装过的人传更新：跳过截图（约占整包 99%），README 里的图会显示不出来
+if (-not $NoDocs) { Copy-Item (Join-Path $root 'docs') (Join-Path $dest 'docs') -Recurse }
 foreach ($d in 'lib', 'test') { Copy-Item (Join-Path $root $d) (Join-Path $dest $d) -Recurse }
 foreach ($junk in 'config.json', 'meta-cache.json', 'config.json.tmp', 'meta-cache.json.tmp') {
   $p = Join-Path $dest $junk

@@ -91,7 +91,6 @@ const state = {
   playing: null,
   lyricsIndex: [],
   lrc: null,          // 当前歌词 {lines, meta, file, score}
-  lrcIdx: -1,
   filter: '',
   dirFilter: null,    // null=全部；否则只看这个分类文件夹
   dirs: [],           // [{ name, count }]，按曲库顺序
@@ -383,10 +382,8 @@ function loadLyricsFor(song) {
     // 浅拷贝：lines 与索引缓存是同一个数组（省一次拷贝）。这里当只读用，
     // 谁要在 state.lrc.lines 上就地排序/过滤，先把数组复制一份，否则会污染缓存里所有引用它的歌。
     state.lrc = { ...hit.parsed, file: hit.file, score: hit.score };
-    state.lrcIdx = -1;
   } else {
     state.lrc = null;
-    state.lrcIdx = -1;
   }
   state.dirty = true;
 }
@@ -409,7 +406,6 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
   state.playing = song;
   state.loading = true;
   state.lrc = null;
-  state.lrcIdx = -1;
   state.dirty = true;
   if (!song.meta && !song.url) {
     // 同上：探测失败不留在 song.meta 上，否则这首歌永久停在「读取中…」、时长恒为 0
