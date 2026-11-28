@@ -90,6 +90,7 @@ const state = {
   sel: 0,
   playing: null,
   lyricsIndex: [],
+  lyricsReady: true,  // false = 首帧已画、歌词索引还在后台建（歌词列先显示“歌词加载中…”）
   lrc: null,          // 当前歌词 {lines, meta, file, score}
   filter: '',
   dirFilter: null,    // null=全部；否则只看这个分类文件夹
@@ -299,11 +300,53 @@ function cycleDir(step) {
   state.dirty = true;
 }
 
-// 本地库 / 远程库切换：两边的列表都已在内存里，切过去只是换 songs 再重建分类
+// 本地库 / 远程库切换：两边的列表都已在内存里，切过去只是换 songs 再重建分类。
+// 远程列表是启动后在后台抓的；按 r 时还没好就地等它（只等这一次，不阻塞启动）
+let remoteLoading = false;
+
+async function loadRemoteLibrary(announce = false) {
+  if (!opts.remote || remoteLoading) return false;
+  remoteLoading = true;
+  try {
+    state.remoteSongs = await remoteLib.scanList({
+      base: opts.remote,
+      token: opts.remoteToken,
+      mp3: opts.remoteMp3 !== false,
+    });
+    if (state.lib === 'remote' || (!state.localSongs.length && !state.songs.length)) {
+      state.lib = 'remote';
+      state.songs = state.remoteSongs;
+      rebuildDirs();
+      applyFilter();
+      state.sel = 0;
+      say(`已连上远程库（${state.remoteSongs.length} 首）`, 3000);
+    }
+    return true;
+  } catch (e) {
+    // 后台抓失败不打扰正在用本地库的人；按 r 触发的才在状态栏说
+    if (announce) say('连不上远程库：' + e.message, 5000);
+    else console.error('连不上远程库：' + e.message);
+    return false;
+  } finally {
+    remoteLoading = false;
+    state.dirty = true;
+  }
+}
+
 function switchLib() {
   const other = state.lib === 'local' ? 'remote' : 'local';
   if (other === 'remote' && !state.remoteSongs.length) {
-    say(opts.remote ? '远程库没连上（检查地址 / token，或服务是否在跑）' : '没有配置远程库（用 tp --set-remote <地址> 设置）', 3000);
+    if (!opts.remote) {
+      say('没有配置远程库（用 tp --set-remote <地址> 设置）', 3000);
+      return;
+    }
+    if (remoteLoading) {
+      say('远程库还在连，稍等一下…', 2000);
+      return;
+    }
+    // 第一次按 r 才真正去连：启动时不等网络
+    say('正在连接远程库…', 0);
+    loadRemoteLibrary(true).then((ok) => { if (ok) switchLib(); });
     return;
   }
   if (other === 'local' && !state.localSongs.length) {
@@ -373,6 +416,7 @@ function pumpMeta() {
 // ---------------- 歌词 ----------------
 function rebuildLyricsIndex() {
   state.lyricsIndex = lyrics.buildIndex(lrcDirs);
+  state.lyricsReady = true;
   state.dirty = true;
 }
 
@@ -714,6 +758,7 @@ function splitKeys(chunk) {
 let lastMetaKick = 0;
 let lastIdleRender = 0;
 let renderErrorLogged = false;   // 渲染异常只报一次，别把终端刷满
+let lyricsBuilding = false;
 function tick() {
   const now = Date.now();
   // 画面只在「有变化 / 正在播放 / 消息还没过期」时重算；暂停时不再空转
@@ -728,6 +773,16 @@ function tick() {
         console.error('渲染出错: ' + ((e && e.message) || e));
       }
     }
+  }
+  // 歌词索引还没建：等这一帧画完再建（不然这 120ms 会顶在首帧前面）
+  if (!state.lyricsReady && !lyricsBuilding && opts.dir) {
+    lyricsBuilding = true;
+    setTimeout(() => {
+      lyricsBuilding = false;
+      rebuildLyricsIndex();
+      const s = state.playing;
+      if (s) loadLyricsFor(s);
+    }, 0);
   }
   // 元数据每 0.5 秒补一次可见窗口（滚动后自然会把新露出的几首探掉）
   if (now - lastMetaKick > 500) { lastMetaKick = now; kickMeta(); }
@@ -980,20 +1035,7 @@ async function main() {
     process.exit(0);
   }
 
-  // 远程库：配了就抓一份列表，和本地库并存，运行中按 r 切换
-  if (opts.remote) {
-    try {
-      state.remoteSongs = await remoteLib.scanList({
-        base: opts.remote,
-        token: opts.remoteToken,
-        mp3: opts.remoteMp3 !== false,
-      });
-      console.log(`远程库：${state.remoteSongs.length} 首（${opts.remote}）`);
-    } catch (e) {
-      console.error('连不上远程库：' + e.message);
-      state.remoteSongs = [];
-    }
-  }
+  // 远程库：配了就在后台抓（见 startTui 之后），不阻塞启动
 
   await ensureMusicDir();
 
@@ -1002,7 +1044,12 @@ async function main() {
   try { probe.openDisk(path.join(__dirname, 'meta-cache.json')); } catch { /* 没有也能跑 */ }
 
   createBackend();
-  if (opts.dir) rebuildLyricsIndex();   // 远程歌没有本地歌词文件
+  // 歌词索引要读全库 .lrc（188 个约 120ms），是启动大头。TUI 模式下挪到首帧之后，
+  // 先把界面亮出来；rendertest/selftest 不是交互使用，仍旧当场建好（它们要用歌词断言）。
+  if (opts.dir) {
+    if (opts.rendertest || opts.selftest) rebuildLyricsIndex();
+    else state.lyricsReady = false;
+  }
 
   // 自检/排版测试是工具，不是用户在用：别把伪造的播放进度写进用户的 config.json
   if (opts.rendertest || opts.selftest) CFG.setPersist(false);
@@ -1033,6 +1080,9 @@ async function main() {
     say(`上次停在 ${U.fmtTime(rt.pos)}，从这里接着放`, 5000);
   }
   startTui(rt);
+  // 远程库放到后台抓：启动不被网络拖住，按 r 时通常已经就绪；
+  // 本地库为空时，连上后 loadRemoteLibrary 会自动切过去
+  if (opts.remote) loadRemoteLibrary();
 }
 
 // 作为库被 require 时导出内部件，供零依赖单元测试用；直接运行才启动 TUI
@@ -1090,5 +1140,6 @@ if (require.main === module) {
     setLyricDirs: (d) => { lrcDirs = d; },
     setBackend: (b) => { backend = b; },
     getBackend: () => backend,
+
   };
 }

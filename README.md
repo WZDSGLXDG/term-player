@@ -123,7 +123,7 @@ node player.js "$Music" --selftest                                    # 非交�
 node player.js "$Music" --rendertest                                  # 打印一帧并检查排版
 $env:TP_COLS=80; node player.js "$Music" --rendertest                 # 模拟 80x24 终端再看一遍排版
 node player.js "$Music" --mode shuffle                                # 播放模式：all/one/shuffle
-node test/run-tests.js                                                # 370 项单元测试
+node test/run-tests.js                                                # 378 项单元测试
 node player.js "$Music" --backend mpv --mpv "<mpv.exe 路径>"           # 指定播放器
 node player.js "$Music" --backend ffplay                              # 强制回退到 ffplay
 node player.js "$Music" --lyrics-lines 8                              # 歌词固定 8 行
@@ -150,11 +150,11 @@ node player.js --set-remote https://star.tail055963.ts.net --remote-token <token
 node player.js --remote https://star.tail055963.ts.net --remote-token <token>          # 只想临时连一次
 ```
 
-- 配好之后直接运行 `tp`：本地库照常启动，按 `r` 就在「本地 / 远程」之间切换（分类树根节点会变成「远程库」）。
+- 配好之后直接运行 `tp`：**启动不等网络**——本地库立刻出来，远程列表在后台抓；按 `r` 时如果还没抓完，会先显示「正在连接远程库…」，抓完自动切过去（分类树根节点会变成「远程库」）。
 - 目录树、搜索都走服务端 `/api/list`；播放时 mpv 直接拉 `/media?...&mp3=1` 的 192k 转码流，省流量、起播快，也能拖进度（服务端会先转成完整文件再按 Range 发）。
 - 远端歌曲没有本地元数据与歌词：信息行显示「远程库 · 无本地元数据」，时长列显示文件大小（不逐首探测），歌词区为空，`l` / 分类 / 搜索 / 随机播放照常。
 - 想听无损原文件（费流量）：`--no-remote-mp3`。
-- 连不上时只在启动时打印「连不上远程库：…」，本地库照常能用；不想保留远程配置就删掉 `config.json` 里的 `remoteBase` / `remoteToken`。
+- 连不上时只在按 `r` 时提示「连不上远程库：…」，本地库照常能用；不想保留远程配置就删掉 `config.json` 里的 `remoteBase` / `remoteToken`。
 
 ## 打包分发
 
@@ -265,7 +265,7 @@ node player.js "<你的音乐目录>" --mode shuffle     # 循环 all / 单曲 o
 | `viewMode` | `lyrics` / `list` |
 | `dirFilter` | 上次停在哪个分类，下次进来还是它（文件夹被删会自动回到「全部」） |
 | `last` | `{ path, position, at }`：上次那首、听到第几秒、什么时候存的 |
-| `remoteBase` / `remoteToken` | 远程库地址与 token（`--set-remote` 写；启动时同时抓远程库，按 `r` 切换） |
+| `remoteBase` / `remoteToken` | 远程库地址与 token（`--set-remote` 写；启动后后台抓、按 `r` 切换，不拖慢启动） |
 
 - **写盘时机**：播放中最多每 **10 秒**一次；切歌前、按 `q` 退出时**立刻**写一次——正常退出和崩溃都不会丢。
 - **容错**：开头 3 秒内、结尾 5 秒内都记成 `0`（下次从头听）；歌被删/改名了 → 回到第一首，不报错。
@@ -471,7 +471,7 @@ term-player/
 │  ├─ toolsearch.js   在 PATH 与常见安装位置里找可执行文件（ffprobe / mpv 共用）
 │  ├─ hide-window.ps1 把 mpv.net 的 GUI 窗口藏掉（mpv.exe 无窗口，调用无害）
 │  └─ check-window.ps1 数一个进程有几个可见窗口（排障用）
-└─ test/              370 项零依赖单元测试 + 格式/匹配/窗口自检
+└─ test/              378 项零依赖单元测试 + 格式/匹配/窗口自检
 ```
 
 ## 移动文件夹 / 换机器
@@ -546,7 +546,7 @@ tp                      # 新终端里直接可用
 ## 自检
 
 ```powershell
-node test/run-tests.js              # 370 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换/导出面
+node test/run-tests.js              # 378 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换/导出面/远程库懒加载/歌词索引延迟加载
 node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、seek、暂停、文件监视
 ```
 

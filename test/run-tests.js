@@ -500,6 +500,44 @@ const asyncChecks = (async () => {
   let rejected = null;
   try { await remoteMod.scanList({ base: 'http://127.0.0.1:1' }); } catch (e) { rejected = e.message; }
   ok(rejected && /token/.test(rejected), '远程库缺 token 时直接报错', rejected || '');
+
+  // 远程库懒加载：启动不等网络，第一次按 r 才去抓；抓的过程中再按 r 不重复请求
+  const origScan = remoteMod.scanList;
+  const fakeRemote = [
+    { path: 'remote:/x.flac', url: 'http://h/media?path=x&mp3=1&t=t', base: 'x', ext: '.flac', relDir: '', size: 1, mtime: 0 },
+  ];
+  let scanCalls = 0;
+  remoteMod.scanList = async () => {
+    scanCalls++;
+    await new Promise((r) => setTimeout(r, 30));
+    return fakeRemote;
+  };
+  const savedOpts = P.getOpts();
+  const savedLib = {
+    lib: P.state.lib, songs: P.state.songs, local: P.state.localSongs,
+    remote: P.state.remoteSongs, view: P.state.view, dirs: P.state.dirs,
+  };
+  P.setOpts({ ...savedOpts, remote: 'http://h', remoteToken: 't' });
+  P.state.lib = 'local';
+  P.state.localSongs = [{ path: path.join('D:', 'Music', 'a.mp3'), base: 'a', ext: '.mp3', relDir: '', size: 1, mtime: 0 }];
+  P.state.remoteSongs = [];
+  P.state.songs = P.state.localSongs;
+  P.rebuildDirs();
+  P.applyFilter();
+
+  P.switchLib();
+  eq(P.state.lib, 'local', '远程库没连上时，按 r 先不切、只发起连接');
+  P.switchLib();
+  eq(scanCalls, 1, '连接过程中再按 r，不重复请求');
+  await new Promise((r) => setTimeout(r, 90));
+  eq(P.state.lib, 'remote', '远程库连上后自动切过去');
+  ok(P.state.songs === fakeRemote, '切过去用的是刚抓到的远程数组');
+
+  remoteMod.scanList = origScan;
+  P.setOpts(savedOpts);
+  Object.assign(P.state, savedLib);
+  P.rebuildDirs();
+  P.applyFilter();
   const probeMod = require('../lib/probe');
   const cacheFile = path.join(tmp, 'meta-cache.json');
   const f = path.join(tmp, 'music', '01. A歌.mp3');
@@ -729,6 +767,35 @@ console.log('\n== 歌词高亮（只高亮当前句） ==');
   ok(/\x1b\[38;5;241m/.test(lineOf('第三句歌词')), '下一句也是暗淡色（不再提前高亮）');
   ok(!/\x1b\[38;5;250m/.test(lineOf('第三句歌词')), '下一句没有"提前浅色"');
   ok(!/\x1b\[38;5;226m/.test(frame), '没有黄色逐字高亮残留');
+}
+
+console.log('\n== 歌词索引延迟加载 ==');
+{
+  const strip = (s) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+  P.setBackend(makeStub());
+  P.state.playing = P.state.songs[0];
+  P.state.lrc = null;
+  P.state.lyricsReady = false;
+  P.setFullRedraw(true);
+  const frame = (mode) => {
+    Object.defineProperty(process.stdout, 'columns', { value: 100, configurable: true });
+    Object.defineProperty(process.stdout, 'rows', { value: 24, configurable: true });
+    P.state.viewMode = mode;
+    const chunks = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (s) => { chunks.push(String(s)); return true; };
+    try { P.render(); } finally { process.stdout.write = orig; }
+    return strip(chunks.join(''));
+  };
+  const listTxt = frame('list');
+  const lyricTxt = frame('lyrics');
+  ok(listTxt.includes('歌词加载中…'), '索引没建好时列表右栏提示「歌词加载中…」');
+  ok(lyricTxt.includes('歌词加载中…'), '索引没建好时歌词视图提示「歌词加载中…」');
+  ok(!lyricTxt.includes('没有找到歌词文件'), '加载中不误报「没有找到歌词文件」');
+  P.rebuildLyricsIndex();
+  const after = frame('lyrics');
+  ok(!after.includes('歌词加载中…'), '建完索引后不再显示加载中');
+  P.state.lyricsReady = true;
 }
 
 console.log('\n== 渲染宽度 ==');
