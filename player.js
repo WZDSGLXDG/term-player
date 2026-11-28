@@ -74,9 +74,11 @@ function parseArgs(argv) {
 
 // ---------------- 外部工具定位 ----------------
 function findTool(name) {
-  const dirs = ['C:\\ffmpeg\\bin', ...pathDirs()];
+  const win = process.platform === 'win32';
+  const dirs = win ? ['C:\\ffmpeg\\bin', ...pathDirs()] : pathDirs();
+  const exts = win ? ['.exe', ''] : [''];
   const cands = [];
-  for (const d of dirs) for (const e of ['.exe', '']) cands.push(path.join(d, name + e));
+  for (const d of dirs) for (const e of exts) cands.push(path.join(d, name + e));
   return firstFile(cands) || name;   // 找不到就交给系统解析
 }
 

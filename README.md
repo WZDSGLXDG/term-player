@@ -93,7 +93,7 @@
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | Node.js ≥ 16                | 只用内置模块，**不需要 npm install**                                                                                                                      |
 | `ffmpeg` / `ffprobe`        | 已在 `C:\ffmpeg\bin` 或 PATH 里（元数据与 ffplay 后端） |
-| `mpv.exe`（推荐）或 `mpvnet.exe` | 自动探测 PATH、`D:\software\mpv`、`C:\Program Files\mpv`、`D:\software\mpv.net`；**纯 mpv 优先**（无窗口、启动 177ms），mpv.net 作回退（426ms、需要藏窗口）。两者暂停/seek/音量/倍速全实时 |
+| `mpv.exe`（推荐）或 `mpvnet.exe` | 自动探测 PATH、`D:\software\mpv`、`C:\Program Files\mpv`、`D:\software\mpv.net`；**纯 mpv 优先**（无窗口、启动 177ms），mpv.net 作回退（426ms、需要藏窗口）。两者暂停/seek/音量/倍速全实时。Linux / Termux 上则是 PATH 里的 `mpv`（IPC 走 unix socket） |
 
 ## 第一次使用
 
@@ -155,6 +155,24 @@ node player.js --remote https://star.tail055963.ts.net --remote-token <token>   
 - 远端歌曲没有本地元数据与歌词：信息行显示「远程库 · 无本地元数据」，时长列显示文件大小（不逐首探测），歌词区为空，`l` / 分类 / 搜索 / 随机播放照常。
 - 想听无损原文件（费流量）：`--no-remote-mp3`。
 - 连不上时只在按 `r` 时提示「连不上远程库：…」，本地库照常能用；不想保留远程配置就删掉 `config.json` 里的 `remoteBase` / `remoteToken`。
+
+## 手机 / Termux
+
+Termux 里跑的是同一个 `player.js`：mpv 的 IPC 从 Windows 命名管道换成 unix socket，音频输出在 Android 上传 `--ao=aaudio,opensles,pulse` 让 mpv 自己挑。手机一般只连远程库，不需要本地音乐目录。
+
+```sh
+pkg update
+pkg install nodejs-lts mpv ffmpeg git
+git clone https://github.com/WZDSGLXDG/term-player.git
+cd term-player
+node player.js --set-remote https://star.tail055963.ts.net:8443 --remote-token <token>
+```
+
+- 手机要能访问远端：装 Tailscale 的 Android 客户端并登录同一个 tailnet（Termux 的流量会跟着 VPN 走），`ping star` / `curl -sI https://star.tail055963.ts.net:8443/api/info` 能通即可。
+- 只配了远程库时本地列表为空，启动后会自动进远程库（标题写「远程库」）；按 `r` 在本地/远程之间切。
+- 没声音：`mpv --ao=help` 看可用输出，然后在 `~/.config/mpv/mpv.conf` 里写 `ao=aaudio`（或 `opensles`）。
+- 可加别名：`echo "alias tp='node ~/term-player/player.js'" >> ~/.bashrc`；长时间听建议先 `termux-wake-lock`，退出时 `termux-wake-unlock`。
+- 远程歌是 192k 转码流（`--no-remote-mp3` 可拉原文件），没有本地元数据与歌词；目录、搜索、随机播放、进度条照常。
 
 ## 打包分发
 
