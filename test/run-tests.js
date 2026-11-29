@@ -798,6 +798,46 @@ console.log('\n== 歌词索引延迟加载 ==');
   P.state.lyricsReady = true;
 }
 
+console.log('\n== 远程库没有歌词时别说「没有找到歌词文件」 ==');
+{
+  const strip = (s) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+  const prev = {
+    lib: P.state.lib, songs: P.state.songs, view: P.state.view, sel: P.state.sel,
+    playing: P.state.playing, lyricsIndex: P.state.lyricsIndex,
+    lyricsReady: P.state.lyricsReady, lrc: P.state.lrc,
+  };
+  P.setBackend(makeStub());
+  const remote = {
+    path: 'remote:/中V/歌.mp3', url: 'https://example/media?path=a&mp3=1&t=x',
+    base: '歌', name: '歌.mp3', ext: 'mp3', relDir: '中V', relPath: '中V/歌.mp3', size: 1024, mtime: 0,
+  };
+  P.state.lib = 'remote';
+  P.state.songs = [remote];
+  P.state.view = [remote];
+  P.state.sel = 0;
+  P.state.playing = remote;
+  P.state.lyricsIndex = [];
+  P.state.lyricsReady = true;
+  P.state.lrc = null;
+  P.setFullRedraw(true);
+  const frame = (mode) => {
+    Object.defineProperty(process.stdout, 'columns', { value: 100, configurable: true });
+    Object.defineProperty(process.stdout, 'rows', { value: 24, configurable: true });
+    P.state.viewMode = mode;
+    const chunks = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (s) => { chunks.push(String(s)); return true; };
+    try { P.render(); } finally { process.stdout.write = orig; }
+    return strip(chunks.join(''));
+  };
+  const lyr = frame('lyrics');
+  const lst = frame('list');
+  ok(lyr.includes('远程库没有歌词'), '歌词视图说「远程库没有歌词」');
+  ok(!lyr.includes('没有找到歌词文件'), '不把远程库误报成没找到歌词文件');
+  ok(lst.includes('远程库没有歌词'), '列表右栏同样说「远程库没有歌词」');
+  Object.assign(P.state, prev);
+}
+
 console.log('\n== 渲染宽度 ==');
 {
   const stub = makeStub();

@@ -170,9 +170,14 @@ node player.js --set-remote https://star.tail055963.ts.net:8443 --remote-token <
 
 - 手机要能访问远端：装 Tailscale 的 Android 客户端并登录同一个 tailnet（Termux 的流量会跟着 VPN 走），`ping star` / `curl -sI https://star.tail055963.ts.net:8443/api/info` 能通即可。
 - 只配了远程库时本地列表为空，启动后会自动进远程库（标题写「远程库」）；按 `r` 在本地/远程之间切。
+- `tp` 是 Windows 的 `install-tp.cmd` 装的；Termux 里自己放一个启动器（放 `$PREFIX/bin`，任何目录都能敲）：
+  ```sh
+  printf '#!/data/data/com.termux/files/usr/bin/bash\nexec node "$HOME/term-player/player.js" "$@"\n' > "$PREFIX/bin/tp"
+  chmod +x "$PREFIX/bin/tp"
+  ```
 - 没声音：`mpv --ao=help` 看可用输出，然后在 `~/.config/mpv/mpv.conf` 里写 `ao=aaudio`（或 `opensles`）。
-- 可加别名：`echo "alias tp='node ~/term-player/player.js'" >> ~/.bashrc`；长时间听建议先 `termux-wake-lock`，退出时 `termux-wake-unlock`。
-- 远程歌是 192k 转码流（`--no-remote-mp3` 可拉原文件），没有本地元数据与歌词；目录、搜索、随机播放、进度条照常。
+- 长时间听建议先 `termux-wake-lock`，退出时 `termux-wake-unlock`。
+- 远程歌是 192k 转码流（`--no-remote-mp3` 可拉原文件），没有本地元数据与歌词（歌词区会写「远程库没有歌词」）；目录、搜索、随机播放、进度条照常。
 
 ## 打包分发
 
