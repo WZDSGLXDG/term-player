@@ -57,6 +57,7 @@ function parseArgs(argv) {
     else if (a === '--lyrics-lines') o.lyricsLines = parseInt(argv[++i], 10) || 0;
     else if (a === '--backend') { const v = argv[++i]; if (v) o.backend = v; }
     else if (a === '--mpv') { const v = argv[++i]; if (v) o.mpv = v; }
+    else if (a === '--ao') { const v = argv[++i]; if (v) o.ao = v; }
     else if (a === '--mode' || a === '-m') o.playMode = String(argv[++i] || '').toLowerCase();
     else if (a === '--set-dir') { const v = argv[++i]; if (v) o.setDir = v; }
     else if (a === '--set-remote') { const v = argv[++i]; if (v) o.setRemote = v; }
@@ -500,16 +501,20 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
     await backend.load(src, dur, startSec, loadOpts);
   } catch (e) {
     if (gen !== loadSeq) return;
-    // mpv 起不来就自动降级到 ffplay，别让一次后端故障把整个播放器弄崩
-    if (state.backendName === 'mpv' && opts.backend !== 'ffplay') {
-      switchToFfplay('mpv 起不来，已切到 ffplay：' + e.message.slice(0, 70));
+    // mpv 失败时把它的 stderr 带出来：不然只看到「管道断开」，分不清是音频驱动还是拉流
+    const tail = state.backendName === 'mpv' && backend && backend.stderrTail ? backend.stderrTail() : '';
+    const why = ((e && e.message) || String(e)) + (tail ? '（mpv: ' + tail.slice(0, 110) + '）' : '');
+    // mpv 起不来就自动降级到 ffplay，别让一次后端故障把整个播放器弄崩；
+    // 但机器上根本没有 ffplay（比如 Termux）时别再制造一个 ENOENT 把真正的原因盖掉
+    if (state.backendName === 'mpv' && opts.backend !== 'ffplay' && FFPLAY) {
+      switchToFfplay('mpv 起不来，已切到 ffplay：' + why.slice(0, 70));
       try {
         await backend.load(src, dur, startSec, loadOpts);
       } catch (e2) {
         say('连 ffplay 也失败了：' + e2.message.slice(0, 60), 8000);
       }
     } else {
-      say('播放失败：' + e.message.slice(0, 90), 8000);
+      say('播放失败：' + why.slice(0, 140), 8000);
     }
   } finally {
     // 只有最后一次调用才有资格把 loading 放掉，否则会把后面那次载入标记成已完成
@@ -942,6 +947,7 @@ function handleOneShotOptions() {
     console.log('  --mode <all|one|shuffle> / -m   播放模式：循环 / 单曲 / 随机');
     console.log('  --backend <mpv|ffplay>  指定播放后端');
     console.log('  --mpv <路径>            指定 mpv / mpv.net 可执行文件');
+    console.log('  --ao <名字>             指定 mpv 音频输出（Termux 上可试 aaudio / opensles / audiotrack）');
     console.log('  --lyrics-lines <行数>   固定歌词区高度');
     console.log('  --set-dir <目录>        记住默认音乐目录，以后直接 node player.js');
     console.log('  --remote <URL>          连远程库（share-music 服务），和本地库并存，按 r 切换');
@@ -963,6 +969,7 @@ function handleOneShotOptions() {
 // 配置里的值填进 opts / state：命令行永远优先于配置
 function mergeConfigIntoOpts(cfg) {
   if (!opts.dir && typeof cfg.musicDir === 'string' && cfg.musicDir) opts.dir = cfg.musicDir;
+  if (!opts.ao && typeof cfg.ao === 'string' && cfg.ao) opts.ao = cfg.ao;
   if (!opts.lyricsDirs.length && Array.isArray(cfg.lyricsDirs) && cfg.lyricsDirs.length) {
     opts.lyricsDirs = cfg.lyricsDirs.slice();
   }
@@ -1009,7 +1016,7 @@ async function ensureMusicDir() {
 function createBackend() {
   const mpvExe = opts.backend === 'ffplay' ? null : findMpv(opts.mpv);
   if (mpvExe) {
-    backend = new MpvBackend({ exe: mpvExe, volume: opts.volume });
+    backend = new MpvBackend({ exe: mpvExe, volume: opts.volume, ao: opts.ao });
     state.backendName = 'mpv';
   } else {
     if (opts.backend === 'mpv') {
