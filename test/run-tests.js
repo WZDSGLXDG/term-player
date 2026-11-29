@@ -427,6 +427,7 @@ const remoteMod = require('../lib/remote');
   eq(s.ext, '.flac', '远程扩展名小写');
   eq(s.size, 1234, '远程 size 取自 API');
   ok(/\/media\?path=.*&mp3=1&t=tok$/.test(s.url), '远程 url 带转码参数与 token', s.url);
+  ok(/\/api\/lyrics\?path=.*&t=tok$/.test(s.lyricUrl), '远程 lyricUrl 指向歌词接口', s.lyricUrl);
   const raw = remoteMod.toSong('http://h:1', 'tok', false, '', { name: 'a.mp3', size: 1, path: 'a.mp3' });
   ok(!/mp3=1/.test(raw.url), '关掉转码时 url 不带 mp3=1');
   eq(raw.relDir, '', '根目录的 relDir 为空串');
@@ -538,6 +539,28 @@ const asyncChecks = (async () => {
   Object.assign(P.state, savedLib);
   P.rebuildDirs();
   P.applyFilter();
+
+  // 远程歌词：/api/lyrics 拿到就解析成行，404 就保持空
+  {
+    const saved = { playing: P.state.playing, lrc: P.state.lrc };
+    const mk = (name) => remoteMod.toSong('http://h', 't', true, '', { name, size: 1, path: name });
+    const realFetch = global.fetch;
+    global.fetch = async () => ({ ok: true, status: 200, text: async () => '[00:01.00]第一句\n[00:02.00]第二句' });
+    const a = mk('a.flac');
+    P.state.playing = a;
+    P.loadLyricsFor(a);
+    await new Promise((r) => setTimeout(r, 25));
+    ok(P.state.lrc && P.state.lrc.lines.length === 2, '远程歌词取回并解析成行');
+    global.fetch = async () => ({ ok: false, status: 404, text: async () => '没有歌词' });
+    const b = mk('b.flac');
+    P.state.playing = b;
+    P.loadLyricsFor(b);
+    await new Promise((r) => setTimeout(r, 25));
+    eq(P.state.lrc, null, '远程没有歌词时保持空');
+    global.fetch = realFetch;
+    Object.assign(P.state, saved);
+  }
+
   const probeMod = require('../lib/probe');
   const cacheFile = path.join(tmp, 'meta-cache.json');
   const f = path.join(tmp, 'music', '01. A歌.mp3');
@@ -1264,7 +1287,7 @@ console.log('\n== 列表按文件夹分组 ==');
   {
     const surface = (o) => Object.keys(o).sort().join(',');
     eq(surface(require('../lib/paths')), 'pathKey', 'paths.js 只导出 pathKey');
-    eq(surface(require('../lib/remote')), 'scanList,toSong', 'remote.js 导出 scanList / toSong');
+    eq(surface(require('../lib/remote')), 'fetchText,scanList,toSong', 'remote.js 导出 scanList / toSong / fetchText');
     eq(surface(require('../lib/library')), 'AUDIO_EXT,scan', 'library.js 导出 scan / AUDIO_EXT');
   }
 

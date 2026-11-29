@@ -422,7 +422,31 @@ function rebuildLyricsIndex() {
   state.dirty = true;
 }
 
+// 远程歌的歌词：第一次播时向 share-music 要 `/api/lyrics`，拿到就解析成和本地一样的结构。
+// 同一首只问一次（成功/没有都记住），换歌太快时用 path 判断结果是不是还属于当前这首。
+const remoteLyrics = new Map();   // path -> parsed | null
 function loadLyricsFor(song) {
+  if (song && song.lyricUrl) {
+    const cached = remoteLyrics.get(song.path);
+    if (cached !== undefined) {
+      state.lrc = cached && { ...cached, file: null, score: 100 };
+      state.dirty = true;
+      return;
+    }
+    state.lrc = null;
+    state.dirty = true;
+    remoteLib.fetchText(song.lyricUrl).then((text) => {
+      const parsed = text === null ? null
+        : (() => { const p = lyrics.parseLrc(text, song.name); return p.lines && p.lines.length ? p : null; })();
+      remoteLyrics.set(song.path, parsed);
+      if (!state.playing || state.playing.path !== song.path) return;
+      state.lrc = parsed && { ...parsed, file: null, score: 100 };
+      state.dirty = true;
+    }).catch((e) => {
+      if (state.playing && state.playing.path === song.path) say('歌词加载失败：' + ((e && e.message) || e), 3000);
+    });
+    return;
+  }
   const hit = lyrics.match(song, state.lyricsIndex);
   if (hit) {
     // 浅拷贝：lines 与索引缓存是同一个数组（省一次拷贝）。这里当只读用，
