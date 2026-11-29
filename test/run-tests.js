@@ -25,7 +25,9 @@ function eq(a, b, name) { ok(a === b, name, `期望 ${JSON.stringify(b)}，实�
 function makeStub() {
   return {
     volume: 80, state: 'playing', file: 'C:\\x.mp3', duration: 30, position: 10,
+    eq: { on: false, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preamp: 0, bass: 0, treble: 0, limit: false }, volumeMax: 200,
     calls: [],
+    setEq(eqState) { this.eq = eqState; this.calls.push('eq:' + (eqState.on ? 'on' : 'off') + ':' + (eqState.gains || []).join(',')); },
     toggle() { this.calls.push('toggle'); this.state = this.state === 'playing' ? 'paused' : 'playing'; },
     seek(t) { this.calls.push('seek:' + Number(t).toFixed(1)); this.position = t; },
     setVolume(v) { this.volume = v; this.calls.push('vol:' + v); },
@@ -1283,12 +1285,129 @@ console.log('\n== 列表按文件夹分组 ==');
     lyrics.clearIndexCache();
   }
 
+  console.log('\n== 均衡器（10 段 + 前置/低音/高音/限幅）与 100% 以上音量 ==');
+  {
+    const EQ = require('../lib/eq');
+    const zeros = () => new Array(10).fill(0);
+    eq(EQ.filterFor({ on: true, gains: zeros() }), '', '全平 + 开启 → 空滤镜');
+    eq(EQ.filterFor({ on: false, gains: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0] }), '', '关闭 → 空滤镜');
+    ok(EQ.filterFor({ on: true, gains: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0] }).includes('equalizer=f=31:t=q:w=1:g=3'), '31Hz +3 dB');
+    ok(EQ.filterFor({ on: true, gains: [3, 0, -2, 0, 0, 0, 0, 0, 0, 0] }).includes('equalizer=f=125:t=q:w=1:g=-2'), '125Hz -2 dB');
+    eq(EQ.filterFor({ on: true, gains: [3, 0, -2, 0, 0, 0, 0, 0, 0, 0] }).split(',').length, 2, '只有非零段进滤镜');
+    eq(EQ.filterFor({ on: true, gains: zeros(), preamp: 6 }), 'volume=6dB', '前置增益单独成串');
+    ok(EQ.filterFor({ on: true, gains: zeros(), bass: 4 }).includes('bass=g=4:f=110:w=0.6'), '低音架');
+    ok(EQ.filterFor({ on: true, gains: zeros(), treble: -3 }).includes('treble=g=-3:f=3500:w=0.6'), '高音架');
+    ok(EQ.filterFor({ on: true, gains: zeros(), limit: true }).includes('alimiter=limit=0.98'), '限幅器');
+    eq(EQ.filterFor({ on: false, limit: true }), 'alimiter=limit=0.98', '关闭均衡器时限幅器仍生效');
+    eq(EQ.clampGain(99), 12, '增益上限 +12');
+    eq(EQ.clampGain(-99), -12, '增益下限 -12');
+    eq(EQ.clampGain('x'), 0, '非数字当 0');
+    eq(EQ.isFlat({ on: true }), true, '全平 isFlat');
+    eq(EQ.isFlat({ on: true, bass: 1 }), false, '有低音增益就不是 flat');
+    eq(EQ.normalizeGains([1]).length, 10, '缺的段补 0（10 段）');
+    eq(EQ.normalize({ gains: [1, 2] }).gains[1], 2, 'normalize 收 gains');
+
+    // 后端钳位：上限来自 volumeMax，而不是写死的 130 / 100
+    const { MpvBackend } = require('../lib/backend-mpv');
+    const m = new MpvBackend({ exe: 'x', volume: 250, volumeMax: 300 });
+    eq(m.volume, 250, 'mpv 允许 250%');
+    eq(m.volumeMax, 300, 'mpv 记住上限 300');
+    m.setVolume(400);
+    eq(m.volume, 300, 'mpv 超过上限钳到 300');
+
+    // 音量步长：100% 以上 10 一格
+    const b = P.getBackend();
+    b.volume = 100;
+    b.calls.length = 0;
+    P.handleKey('+');
+    eq(b.volume, 110, '100% 以上 → +10');
+    P.handleKey('-');
+    eq(b.volume, 100, '100% 以上 → -10');
+
+    // 面板：e 开、↑↓ 选项、←→ 调 1 dB、空格开关、e 关；限幅器由 ←→ 切换
+    P.state.eqGains = zeros();
+    P.state.eqPreamp = 0;
+    P.state.eqBass = 0;
+    P.state.eqTreble = 0;
+    P.state.eqLimit = false;
+    P.state.eqOn = false;
+    b.calls.length = 0;
+    P.handleKey('e');
+    ok(!!P.state.eqPanel && P.state.eqPanel.sel === 0, 'e 打开面板（选中前置增益）');
+    P.handleKey('\x1b[C');
+    eq(P.state.eqPreamp, 1, '→ 前置 +1 dB');
+    P.handleKey('\x1b[D');
+    eq(P.state.eqPreamp, 0, '← 前置 -1 dB');
+    P.handleKey('\x1b[B');
+    eq(P.state.eqPanel.sel, 1, '↓ 选到 31 Hz');
+    P.handleKey('\x1b[C');
+    eq(P.state.eqGains[0], 1, '→ 加 1 dB');
+    P.handleKey('\x1b[D');
+    eq(P.state.eqGains[0], 0, '← 减 1 dB');
+    P.state.eqPanel.sel = 13;
+    P.handleKey('\x1b[C');
+    eq(P.state.eqLimit, true, '限幅器用 ←→ 切换');
+    P.handleKey(' ');
+    eq(P.state.eqOn, true, '空格打开均衡器');
+    ok(b.calls.some((c) => c.startsWith('eq:on')), '空格调用了 setEq(...)');
+    P.handleKey(' ');
+    eq(P.state.eqOn, false, '空格再按关闭');
+    P.handleKey('e');
+    eq(P.state.eqPanel, null, 'e 关闭面板');
+  }
+
+  console.log('\n== 均衡器面板的渲染 ==');
+  {
+    const renderAt = (cols, rows) => {
+      Object.defineProperty(process.stdout, 'columns', { value: cols, configurable: true });
+      Object.defineProperty(process.stdout, 'rows', { value: rows, configurable: true });
+      P.setFullRedraw(true);
+      const chunks = [];
+      const orig = process.stdout.write.bind(process.stdout);
+      process.stdout.write = (x) => { chunks.push(String(x)); return true; };
+      try { P.render(); } finally { process.stdout.write = orig; }
+      return chunks.join('').split(/\r?\n/).map((l) => l.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, ''));
+    };
+    P.state.eqPanel = { sel: 1 };
+    P.state.eqOn = true;
+    P.state.eqGains = [0, 3, 0, 0, 0, 0, 0, 0, 0, -2];
+    P.state.eqPreamp = 2;
+    P.state.eqBass = 4;
+    P.state.eqTreble = 0;
+    P.state.eqLimit = true;
+    const lines = renderAt(100, 24);
+    ok(lines.some((l) => l.includes('均衡器')), '面板有标题');
+    const all = lines.join('\n');
+    ok(['前置增益', '31 Hz', '125 Hz', '1 kHz', '16 kHz', '低音', '高音', '限幅器'].every((x) => all.includes(x)), '14 个控件都列出来');
+    ok(lines.some((l) => l.includes('▶') && l.includes('31 Hz')), '选中段有 ▶ 标记');
+    ok(lines.some((l) => l.includes(' +3 dB')), '正值带 + 号');
+    ok(lines.some((l) => l.includes(' -2 dB')), '负值带 - 号');
+    ok(lines.some((l) => l.includes('限幅器') && /限幅器\s+开/.test(l)), '限幅器显示开');
+    ok(lines.some((l) => l.includes('空格') && l.includes('e 关闭')), '底部有面板键位');
+    // 窗口滚动：选中最后一行时列表跟过去
+    P.state.eqPanel = { sel: 13 };
+    const scrolled = renderAt(100, 18).join('\n');
+    ok(scrolled.includes('限幅器'), '窗口跟随到末尾');
+    // 窄屏：面板行也不能超宽
+    const narrow = renderAt(40, 20).filter((l) => l.trim());
+    ok(narrow.every((l) => U.width(l) <= 40), '40 列下面板不超宽', narrow.find((l) => U.width(l) > 40) || '');
+    P.state.eqPanel = null;
+    P.state.eqOn = false;
+    P.state.eqGains = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    P.state.eqPreamp = 0;
+    P.state.eqBass = 0;
+    P.state.eqTreble = 0;
+    P.state.eqLimit = false;
+    P.state.dirty = true;
+  }
+
   console.log('\n== 导出面（少一个导出，调用方只会拿到 undefined，不会报错）==');
   {
     const surface = (o) => Object.keys(o).sort().join(',');
     eq(surface(require('../lib/paths')), 'pathKey', 'paths.js 只导出 pathKey');
     eq(surface(require('../lib/remote')), 'fetchText,scanList,toSong', 'remote.js 导出 scanList / toSong / fetchText');
     eq(surface(require('../lib/library')), 'AUDIO_EXT,scan', 'library.js 导出 scan / AUDIO_EXT');
+    ok(surface(require('../lib/eq')).includes('filterFor'), 'eq.js 导出 filterFor');
   }
 
   console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);

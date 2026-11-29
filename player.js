@@ -2,7 +2,7 @@
 'use strict';
 /**
  * 终端音乐播放器（零 npm 依赖）
- * 播放引擎：mpv（命名管道 JSON IPC，找不到就回退 ffplay）；元数据：ffprobe；歌词：本地 .lrc
+ * 播放引擎：mpv（命名管道 JSON IPC，唯一后端）；元数据：ffprobe；歌词：本地 .lrc
  *
  * 用法：
  *   node player.js "<音乐目录>"
@@ -19,7 +19,6 @@ const { scan } = require('./lib/library');
 const remoteLib = require('./lib/remote');
 const probe = require('./lib/probe');
 const lyrics = require('./lib/lyrics');
-const { FfplayBackend } = require('./lib/backend');
 const { MpvBackend, findMpv } = require('./lib/backend-mpv');
 const U = require('./lib/ui');
 const R = require('./lib/render');
@@ -28,13 +27,17 @@ const CFG = require('./lib/config');
 const { pathDirs, firstFile } = require('./lib/toolsearch');
 const { loadConfig, saveConfig, askForDir, playStateRecord, savePlayState, resumeTarget } = CFG;
 const { displayName, songLabel, songArtist } = require('./lib/format');
+const EQ = require('./lib/eq');
 
 // ---------------- 参数 ----------------
 function parseArgs(argv) {
   const o = {
     dir: null, lyricsDirs: [], recursive: true, volume: 80, start: 0, lyricsLines: 0,
+    volumeMax: 200, eqOn: false, eqGains: EQ.DEFAULT_GAINS.slice(),
+    eqPreamp: 0, eqBass: 0, eqTreble: 0, eqLimit: false,
     selftest: false, rendertest: false, playMode: null,
-    volumeSet: false, startSet: false,
+    volumeSet: false, startSet: false, eqOnSet: false, eqGainsSet: false, volumeMaxSet: false,
+    eqPreampSet: false, eqBassSet: false, eqTrebleSet: false, eqLimitSet: false,
   };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
@@ -46,8 +49,28 @@ function parseArgs(argv) {
     else if (a === '--no-recursive') o.recursive = false;
     else if (a === '--volume' || a === '-v') {
       const n = parseInt(argv[++i], 10);
-      if (Number.isFinite(n)) { o.volume = Math.max(0, Math.min(130, n)); o.volumeSet = true; }
+      // 这里只钳绝对上限（600），具体上限要等 mergeConfigIntoOpts 知道 volumeMax 后再钳
+      if (Number.isFinite(n)) { o.volume = Math.max(0, Math.min(600, n)); o.volumeSet = true; }
     }
+    else if (a === '--volume-max') {
+      const n = parseInt(argv[++i], 10);
+      if (Number.isFinite(n)) { o.volumeMax = Math.max(100, Math.min(600, n)); o.volumeMaxSet = true; }
+    }
+    else if (a === '--eq') {
+      const v = String(argv[++i] || '').toLowerCase();
+      if (v === 'on' || v === 'off') { o.eqOn = v === 'on'; o.eqOnSet = true; }
+    }
+    else if (a === '--eq-gains') {
+      const v = String(argv[++i] || '').split(',').map((x) => Number(x));
+      if (v.some((n) => Number.isFinite(n))) { o.eqGains = EQ.normalizeGains(v); o.eqGainsSet = true; }
+    }
+    else if (a === '--eq-preamp' || a === '--eq-bass' || a === '--eq-treble') {
+      const key = a === '--eq-preamp' ? 'eqPreamp' : a === '--eq-bass' ? 'eqBass' : 'eqTreble';
+      const n = parseInt(argv[++i], 10);
+      if (Number.isFinite(n)) { o[key] = EQ.clampGain(n); o[key + 'Set'] = true; }
+    }
+    else if (a === '--eq-limit') { o.eqLimit = true; o.eqLimitSet = true; }
+    else if (a === '--no-eq-limit') { o.eqLimit = false; o.eqLimitSet = true; }
     else if (a === '--start' || a === '-s') {
       const n = parseFloat(argv[++i]);
       if (Number.isFinite(n) && n >= 0) { o.start = n; o.startSet = true; }
@@ -55,7 +78,10 @@ function parseArgs(argv) {
     else if (a === '--selftest') o.selftest = true;
     else if (a === '--rendertest') o.rendertest = true;
     else if (a === '--lyrics-lines') o.lyricsLines = parseInt(argv[++i], 10) || 0;
-    else if (a === '--backend') { const v = argv[++i]; if (v) o.backend = v; }
+    else if (a === '--backend') {
+      const v = String(argv[++i] || '').toLowerCase();
+      if (v !== 'mpv') { console.error('只支持 mpv 后端（ffplay 已移除）'); process.exit(1); }
+    }
     else if (a === '--mpv') { const v = argv[++i]; if (v) o.mpv = v; }
     else if (a === '--ao') { const v = argv[++i]; if (v) o.ao = v; }
     else if (a === '--mode' || a === '-m') o.playMode = String(argv[++i] || '').toLowerCase();
@@ -99,6 +125,13 @@ const state = {
   dirFilter: null,    // null=全部；否则只看这个分类文件夹
   dirs: [],           // [{ name, count }]，按曲库顺序
   inputMode: false,
+  eqPanel: null,      // { sel } = 均衡器面板打开；null = 关闭
+  eqOn: false,        // 均衡器总开关
+  eqGains: EQ.DEFAULT_GAINS.slice(),   // 10 段增益（dB），用户在面板里调
+  eqPreamp: 0,        // 前置增益（dB）
+  eqBass: 0,          // 低音架（dB）
+  eqTreble: 0,        // 高音架（dB）
+  eqLimit: false,     // 限幅器
   viewMode: 'lyrics', // lyrics | list
   backendName: '',
   speed: 1,
@@ -120,7 +153,7 @@ let watcher = null;
 let lrcWatcher = null;
 let metaQueue = [];
 
-// 配置模块需要 state 与「当前 backend」的取值器：backend 会被整体替换（mpv 降级到 ffplay），
+// 配置模块需要 state 与「当前 backend」的取值器：backend 可能被整体替换（后端重启），
 // 所以传的是函数而不是快照。放在这里是为了「backend 一存在就交出去」，别挪到函数定义之间。
 CFG.bindRuntime(state, () => backend);
 
@@ -129,6 +162,68 @@ function say(msg, ms = 2500) {
   state.message = msg;
   state.messageAt = Date.now() + ms;
   state.dirty = true;
+}
+
+// ---------------- 均衡器（e 面板） ----------------
+// 改动立刻交给后端：mpv 用 set_property af，实时生效。
+// 只在关闭面板/退出时落盘，避免每按一下左右键都写一次 config.json。
+// 面板里的一行：前置增益 / 10 段 / 低音 / 高音 / 限幅器
+const EQ_ITEMS = EQ.ITEMS;   // 控件表在 lib/eq.js 里只有一份
+
+function eqState() {
+  return {
+    on: state.eqOn,
+    gains: state.eqGains,
+    preamp: state.eqPreamp,
+    bass: state.eqBass,
+    treble: state.eqTreble,
+    limit: state.eqLimit,
+  };
+}
+
+function applyEq() {
+  if (backend) backend.setEq(eqState());
+  state.dirty = true;
+}
+
+function closeEqPanel() {
+  state.eqPanel = null;
+  state.dirty = true;
+  saveConfig({ eqOn: state.eqOn, eqGains: state.eqGains.slice(), eqPreamp: state.eqPreamp, eqBass: state.eqBass, eqTreble: state.eqTreble, eqLimit: state.eqLimit });
+  say(state.eqOn ? '均衡器已开启' : '均衡器已关闭', 1200);
+}
+
+function adjustEqItem(delta) {
+  const it = EQ_ITEMS[state.eqPanel.sel];
+  if (!it) return;
+  if (it.k === 'limit') {
+    state.eqLimit = !state.eqLimit;
+    applyEq();
+    say('限幅器：' + (state.eqLimit ? '开' : '关'), 900);
+    return;
+  }
+  const cur = EQ.valueOf(eqState(), it);
+  const g = EQ.clampGain(cur + delta);
+  if (g === cur) return;
+  if (it.k === 'preamp') state.eqPreamp = g;
+  else if (it.k === 'band') state.eqGains[it.i] = g;
+  else if (it.k === 'bass') state.eqBass = g;
+  else state.eqTreble = g;
+  applyEq();
+  say(`${it.label} ${g > 0 ? '+' : ''}${g} dB`, 900);
+}
+
+function handleEqPanelKey(buf) {
+  const n = EQ_ITEMS.length;
+  switch (buf) {
+    case KEY.up: state.eqPanel.sel = (state.eqPanel.sel + n - 1) % n; state.dirty = true; break;
+    case KEY.down: state.eqPanel.sel = (state.eqPanel.sel + 1) % n; state.dirty = true; break;
+    case KEY.left: adjustEqItem(-1); break;
+    case KEY.right: adjustEqItem(1); break;
+    case ' ': state.eqOn = !state.eqOn; applyEq(); break;
+    case 'e': case KEY.esc: case '\r': case '\n': closeEqPanel(); break;
+    default: break;
+  }
 }
 
 
@@ -504,18 +599,7 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
     // mpv 失败时把它的 stderr 带出来：不然只看到「管道断开」，分不清是音频驱动还是拉流
     const tail = state.backendName === 'mpv' && backend && backend.stderrTail ? backend.stderrTail() : '';
     const why = ((e && e.message) || String(e)) + (tail ? '（mpv: ' + tail.slice(0, 110) + '）' : '');
-    // mpv 起不来就自动降级到 ffplay，别让一次后端故障把整个播放器弄崩；
-    // 但机器上根本没有 ffplay（比如 Termux）时别再制造一个 ENOENT 把真正的原因盖掉
-    if (state.backendName === 'mpv' && opts.backend !== 'ffplay' && FFPLAY) {
-      switchToFfplay('mpv 起不来，已切到 ffplay：' + why.slice(0, 70));
-      try {
-        await backend.load(src, dur, startSec, loadOpts);
-      } catch (e2) {
-        say('连 ffplay 也失败了：' + e2.message.slice(0, 60), 8000);
-      }
-    } else {
-      say('播放失败：' + why.slice(0, 140), 8000);
-    }
+    say('播放失败：' + why.slice(0, 140), 8000);
   } finally {
     // 只有最后一次调用才有资格把 loading 放掉，否则会把后面那次载入标记成已完成
     if (gen === loadSeq) state.loading = false;
@@ -534,15 +618,6 @@ function attachBackendHandlers() {
     playNext(1, true);
   };
   backend.onError = (e) => say('播放出错：' + e.message.slice(0, 80), 5000);
-}
-
-function switchToFfplay(reason) {
-  try { backend.dispose(); } catch { /* 已经挂了 */ }
-  backend = new FfplayBackend({ ffplay: FFPLAY, volume: opts.volume });
-  state.backendName = 'ffplay';
-  attachBackendHandlers();
-  say(reason, 7000);
-  state.dirty = true;
 }
 
 // ---------------- 播放模式 ----------------
@@ -661,7 +736,7 @@ function seekBy(delta) {
   say(`${delta > 0 ? '快进' : '快退'} ${Math.abs(delta)}s`, 900);
 }
 
-// 倍速：只有 mpv 后端支持（ffplay 只能启动时定 -af atempo，改了要重启进程）
+// 倍速：mpv 运行时 set_property speed
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 function changeSpeed(dir) {
   if (!backend || typeof backend.setSpeed !== 'function') {
@@ -737,8 +812,27 @@ function handleActionKey(buf) {
     case 'G': state.sel = Math.max(0, state.view.length - 1); state.dirty = true; break;
     case '/': state.inputMode = true; state.dirty = true; break;
     // backend 为 null 只可能出现在测试/库模式里，但别让一个按键就抛异常
-    case '+': case '=': if (!backend) break; backend.setVolume(backend.volume + 5); say(`音量 ${backend.volume}`, 900); savePlayState(); break;
-    case '-': case '_': if (!backend) break; backend.setVolume(backend.volume - 5); say(`音量 ${backend.volume}`, 900); savePlayState(); break;
+    // 100% 以下 5 一格，100% 以上 10 一格（200% 靠 5 一格要点 20 下）
+    case '+': case '=': {
+      if (!backend) break;
+      backend.setVolume(backend.volume + (backend.volume >= 100 ? 10 : 5));
+      say(`音量 ${backend.volume}%`, 900);
+      savePlayState();
+      break;
+    }
+    case '-': case '_': {
+      if (!backend) break;
+      backend.setVolume(Math.max(0, backend.volume - (backend.volume > 100 ? 10 : 5)));
+      say(`音量 ${backend.volume}%`, 900);
+      savePlayState();
+      break;
+    }
+    case 'e': {
+      if (!backend) break;
+      state.eqPanel = { sel: 0 };
+      state.dirty = true;
+      break;
+    }
     case '\r': case '\n':
       if (state.view[state.sel]) startSong(state.view[state.sel], 0);
       break;
@@ -749,6 +843,11 @@ function handleActionKey(buf) {
 // 按键入口：输入模式优先，然后全局键 → 导航键 → 其余动作
 function handleKey(buf) {
   if (state.inputMode) return handleSearchKey(buf);
+  // 面板打开时吞掉其余键，但 q / Ctrl+C 仍然能退出
+  if (state.eqPanel && buf !== 'q' && buf !== KEY.ctrlC) {
+    handleEqPanelKey(buf);
+    return;
+  }
   if (handleGlobalKey(buf)) return;
   if (handleNavKey(buf)) return;
   handleActionKey(buf);
@@ -903,7 +1002,6 @@ function selftestCtx() {
 
 // ---------------- 入口 ----------------
 const FFPROBE = findTool('ffprobe');
-const FFPLAY = findTool('ffplay');
 
 // ---------------- 配置（记住默认音乐目录，双击 play.cmd 就不用再输路径） ----------------
 // 读写实现在 lib/config.js；这里只把 state 和「当前 backend」接给它
@@ -936,16 +1034,20 @@ function handleOneShotOptions() {
     process.exit(0);
   }
   if (opts.help) {
-    console.log('term-player —— 终端音乐播放器（零依赖 Node，需要 PATH 里有 ffplay / ffprobe）');
+    console.log('term-player —— 终端音乐播放器（零依赖 Node，需要 mpv 与 ffprobe）');
     console.log('');
     console.log('用法: node player.js [音乐目录] [选项]');
     console.log('');
     console.log('  --lyrics <目录> / -l    额外的歌词目录，可以给多次');
     console.log('  --no-recursive          只扫一层，不进子文件夹');
-    console.log('  --volume <0-130> / -v   音量，默认 80');
+    console.log('  --volume <0-600> / -v   音量，默认 80（上限看 --volume-max）');
+    console.log('  --volume-max <100-600>  音量上限，默认 200（100 以上是数字增益，会放大底噪）');
+    console.log('  --eq <on|off>           启动时打开/关闭均衡器（运行中按 e 打开面板）');
+    console.log('  --eq-gains <10 个数>    10 段增益 dB（31/62/125/250/500/1k/2k/4k/8k/16k，±12）');
+    console.log('  --eq-preamp/--eq-bass/--eq-treble <dB>   前置增益 / 低音 / 高音（±12）');
+    console.log('  --eq-limit              打开限幅器（防大增益削波）');
     console.log('  --start <秒> / -s       从第几秒开始');
     console.log('  --mode <all|one|shuffle> / -m   播放模式：循环 / 单曲 / 随机');
-    console.log('  --backend <mpv|ffplay>  指定播放后端');
     console.log('  --mpv <路径>            指定 mpv / mpv.net 可执行文件');
     console.log('  --ao <名字>             指定 mpv 音频输出（Termux 上可试 aaudio / opensles / audiotrack）');
     console.log('  --lyrics-lines <行数>   固定歌词区高度');
@@ -977,7 +1079,24 @@ function mergeConfigIntoOpts(cfg) {
   const modeFrom = opts.playMode || cfg.playMode;
   if (PLAY_MODES.some((m) => m.id === modeFrom)) state.playMode = modeFrom;
   // 音量 / 倍速 / 视图：命令行没给就用上次记住的
+  if (!opts.volumeMaxSet && Number.isFinite(cfg.volumeMax)) {
+    opts.volumeMax = Math.max(100, Math.min(600, Math.round(cfg.volumeMax)));
+  }
   if (!opts.volumeSet && Number.isFinite(cfg.volume)) opts.volume = cfg.volume;
+  // 具体能到多少，要等 volumeMax 定下来之后再钳（配置里可能存过 300%、命令行又给了 130 上限）
+  opts.volume = Math.max(0, Math.min(opts.volumeMax, Math.round(opts.volume)));
+  if (!opts.eqOnSet && typeof cfg.eqOn === 'boolean') opts.eqOn = cfg.eqOn;
+  if (!opts.eqGainsSet && Array.isArray(cfg.eqGains)) opts.eqGains = EQ.normalizeGains(cfg.eqGains);
+  if (!opts.eqPreampSet && Number.isFinite(cfg.eqPreamp)) opts.eqPreamp = EQ.clampGain(cfg.eqPreamp);
+  if (!opts.eqBassSet && Number.isFinite(cfg.eqBass)) opts.eqBass = EQ.clampGain(cfg.eqBass);
+  if (!opts.eqTrebleSet && Number.isFinite(cfg.eqTreble)) opts.eqTreble = EQ.clampGain(cfg.eqTreble);
+  if (!opts.eqLimitSet && typeof cfg.eqLimit === 'boolean') opts.eqLimit = cfg.eqLimit;
+  state.eqOn = opts.eqOn === true;
+  state.eqGains = EQ.normalizeGains(opts.eqGains);
+  state.eqPreamp = EQ.clampGain(opts.eqPreamp);
+  state.eqBass = EQ.clampGain(opts.eqBass);
+  state.eqTreble = EQ.clampGain(opts.eqTreble);
+  state.eqLimit = opts.eqLimit === true;
   if (Number.isFinite(cfg.speed) && cfg.speed >= 0.25 && cfg.speed <= 4) state.speed = cfg.speed;
   if (cfg.viewMode === 'list' || cfg.viewMode === 'lyrics') state.viewMode = cfg.viewMode;
   // 上次停在哪个分类就还回哪个（非字符串一律忽略，防止配置被手工改坏）
@@ -1012,24 +1131,27 @@ async function ensureMusicDir() {
   if (!st.isDirectory()) { console.error('不是目录: ' + opts.dir); process.exit(1); }
 }
 
-// 选后端：显式 --backend，否则有 mpv/mpv.net 就用它（能实时暂停/seek/倍速/音量）
+// 唯一后端：mpv。找不到就给出可直接照抄的安装命令。
 function createBackend() {
-  const mpvExe = opts.backend === 'ffplay' ? null : findMpv(opts.mpv);
-  if (mpvExe) {
-    backend = new MpvBackend({ exe: mpvExe, volume: opts.volume, ao: opts.ao });
-    state.backendName = 'mpv';
-  } else {
-    if (opts.backend === 'mpv') {
-      console.error('没找到 mpv/mpv.net；可用 --mpv <路径> 指定，或去掉 --backend mpv 用 ffplay');
-      process.exit(1);
-    }
-    backend = new FfplayBackend({ ffplay: FFPLAY, volume: opts.volume });
-    state.backendName = 'ffplay';
+  const mpvExe = findMpv(opts.mpv);
+  if (!mpvExe) {
+    console.error('没找到 mpv —— term-player 现在只支持 mpv 后端。');
+    console.error('  Windows: winget install --id shinchiro.mpv');
+    console.error('  Debian/Ubuntu: sudo apt install mpv');
+    console.error('  Termux: pkg install mpv');
+    console.error('  也可以把 mpv 放到 PATH，或用 --mpv <路径> 指定。');
+    process.exit(1);
   }
+  backend = new MpvBackend({
+    exe: mpvExe, volume: opts.volume, volumeMax: opts.volumeMax, ao: opts.ao,
+    eqOn: state.eqOn, eqGains: state.eqGains, eqPreamp: state.eqPreamp,
+    eqBass: state.eqBass, eqTreble: state.eqTreble, eqLimit: state.eqLimit,
+  });
+  state.backendName = 'mpv';
   attachBackendHandlers();
-  // 上次记住的倍速直接应用（mpv 支持运行时变速；ffplay 会自己忽略）
-  if (state.speed && state.speed !== 1 && typeof backend.setSpeed === 'function') {
-    try { backend.setSpeed(state.speed); } catch { /* 不支持就算了 */ }
+  // 上次记住的倍速直接应用
+  if (state.speed && state.speed !== 1) {
+    try { backend.setSpeed(state.speed); } catch { /* 记错了就算了 */ }
   }
 }
 
