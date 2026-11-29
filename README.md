@@ -1,7 +1,7 @@
 # 终端音乐播放器（term-player）
 
 零 npm 依赖的终端 TUI 播放器，Windows 本地可用。播放引擎默认 **mpv**（命名管道 JSON IPC，暂停 / seek / 音量 / 倍速全实时），
-没有 mpv 时回退到 `ffplay`；元数据走 `ffprobe`，歌词读本地 `.lrc`。
+找不到 mpv 会直接提示安装命令，不再回退到其它播放器；元数据走 `ffprobe`，歌词读本地 `.lrc`。
 
 ![term-player 列表视图：左列分类树、中间按文件夹分组的歌曲、右列当前歌词](docs/screenshot-list.png)
 
@@ -78,6 +78,7 @@
 
 - **歌词**：本地 `.lrc`，逐行高亮 + 自动居中滚动，支持 `[offset:]`、GBK 编码回退、跨目录模糊匹配；自动剥掉开头的歌名/词曲名单行
 - **播放控制**：空格暂停/继续、`←→` 快退快进 5 秒、`<>` 倍速、`+-` 音量 —— mpv 后端下全部实时生效
+- **均衡器**：按 `e` 打开面板，10 段（31 / 62 / 125 / 250 / 500 / 1k / 2k / 4k / 8k / 16k）+ 前置增益 + 低音/高音架 + 限幅器；增益 ±12 dB，空格总开关，全部实时生效
 - **曲库**：递归扫描、按文件夹自动分类、`/` 实时搜索
 - **播放模式**：列表循环 / 单曲循环 / 随机洗牌（洗牌不重复自己）
 - **记忆**：上次听到哪首、第几秒、音量、倍速、视图，下次打开**停在暂停状态**等你按空格
@@ -92,12 +93,12 @@
 | 需要                          | 说明                                                                                                                                              |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | Node.js ≥ 16                | 只用内置模块，**不需要 npm install**                                                                                                                      |
-| `ffmpeg` / `ffprobe`        | 已在 `C:\ffmpeg\bin` 或 PATH 里（元数据与 ffplay 后端） |
+| `ffmpeg` / `ffprobe`        | 已在 `C:\ffmpeg\bin` 或 PATH 里（只用来读时长/格式等元数据） |
 | `mpv.exe`（推荐）或 `mpvnet.exe` | 自动探测 PATH、`D:\software\mpv`、`C:\Program Files\mpv`、`D:\software\mpv.net`；**纯 mpv 优先**（无窗口、启动 177ms），mpv.net 作回退（426ms、需要藏窗口）。两者暂停/seek/音量/倍速全实时。Linux / Termux 上则是 PATH 里的 `mpv`（IPC 走 unix socket） |
 
 ## 第一次使用
 
-1. 装 **Node.js ≥ 16**，再装 **mpv**（推荐，或在 `--mpv` 里给路径）与 **ffmpeg**（含 `ffprobe`）。都在 PATH 上就会被自动找到。
+1. 装 **Node.js ≥ 16**、**mpv**（或用 `--mpv` 给路径）与 **ffmpeg**（含 `ffprobe`）。都在 PATH 上就会被自动找到；mpv 是必须的，没装会直接提示安装命令。
 2. 解压后在本目录跑一次，把曲库记进 `config.json`：
 
    ```powershell
@@ -123,9 +124,8 @@ node player.js "$Music" --selftest                                    # 非交�
 node player.js "$Music" --rendertest                                  # 打印一帧并检查排版
 $env:TP_COLS=80; node player.js "$Music" --rendertest                 # 模拟 80x24 终端再看一遍排版
 node player.js "$Music" --mode shuffle                                # 播放模式：all/one/shuffle
-node test/run-tests.js                                                # 384 项单元测试
-node player.js "$Music" --backend mpv --mpv "<mpv.exe 路径>"           # 指定播放器
-node player.js "$Music" --backend ffplay                              # 强制回退到 ffplay
+node test/run-tests.js                                                # 427 项单元测试
+node player.js "$Music" --mpv "<mpv.exe 路径>"                       # 指定 mpv 可执行文件
 node player.js "$Music" --lyrics-lines 8                              # 歌词固定 8 行
 node player.js --set-dir "$Music"                                     # 记住默认目录（以后不用再输）
 node player.js                                                        # 直接用默认目录启动
@@ -190,7 +190,7 @@ node player.js --set-remote https://star.tail055963.ts.net:8443 --remote-token <
 **自动剔除 `config.json`（你的曲库路径与播放进度）和 `meta-cache.json`（本机 ffprobe 缓存）**。
 对方装好 Node + mpv（或 ffmpeg）后解压即可用：加上截图整包约 **3.3 MB**，源码部分本身只有约 **60 KB**。
 
-**依赖只有两样**，都不用装 npm 包：Node.js ≥ 16，和 mpv（推荐）或 ffmpeg（含 ffprobe、ffplay）。
+**依赖三样**，都不用装 npm 包：Node.js ≥ 16、mpv、ffmpeg（含 `ffprobe`）。
 没装 mpv 也能用，只是没有实时倍速、暂停会多 0.1–0.3 秒静音间隙（见「已知限制」）。
 
 ## 按键
@@ -205,8 +205,9 @@ node player.js --set-remote https://star.tail055963.ts.net:8443 --remote-token <
 | `m` / `M` | 切换播放模式：循环 → 单曲 → 随机（`M` 反向） |
 | `l` 或 `Esc` | 歌词视图 ⇄ 列表视图 |
 | `r` | 本地库 ⇄ 远程库（配了远程库才出现；切过去后树根显示「远程库」） |
-| `+` / `-` | 音量 ±5（mpv 后端实时生效，上限 130；ffplay 上限 100） |
-| `<` / `>`（或 `,` `.`） | 倍速：0.5 → 0.75 → 1 → 1.25 → 1.5 → 2（**需要 mpv 后端**） |
+| `+` / `-` | 音量：100% 以下 ±5、以上 ±10；上限由 `volumeMax` 决定（默认 200，可到 600），实时生效 |
+| `e` | 打开均衡器面板：`↑↓` 选控件、`←→` 调 ±1 dB（±12；限幅器是开/关）、空格总开关、`e`/Esc 关闭。控件 = 前置增益 + 10 段（31Hz–16kHz）+ 低音/高音 + 限幅器；全部实时生效 |
+| `<` / `>`（或 `,` `.`） | 倍速：0.5 → 0.75 → 1 → 1.25 → 1.5 → 2 |
 | `/` | 搜索：**底部提示条变成输入框**（固定 30 列、光标 `▏`、右侧实时匹配数量），边打边过滤；Enter 确认后提示条最前面仍显示「搜索「关键字」 N 首」，Esc 取消 |
 | `g` / `G` | 跳到列表首 / 尾 |
 | `PgUp` / `PgDn` | 列表翻页 |
@@ -284,7 +285,11 @@ node player.js "<你的音乐目录>" --mode shuffle     # 循环 all / 单曲 o
 |---|---|
 | `musicDir` | 默认音乐目录（`--set-dir` 改） |
 | `playMode` | `all` / `one` / `shuffle`（旧版本存的 `seq` 会被忽略，自动按 `all` 跑） |
-| `volume` / `speed` | 音量、倍速（音量：mpv 后端 0–130，ffplay 后端 0–100） |
+| `volume` / `speed` | 音量、倍速（音量上限由 `volumeMax` 决定，默认 200） |
+| `volumeMax` | 音量上限，100–600，默认 200；100 以上是数字增益，会连底噪一起放大 |
+| `eqOn` / `eqGains` | 均衡器开关与 10 段增益（dB，±12）；面板里调完自动记住 |
+| `eqPreamp` / `eqBass` / `eqTreble` | 前置增益、低音架、高音架（dB，±12） |
+| `eqLimit` | 限幅器开关（防大增益削波） |
 | `viewMode` | `lyrics` / `list` |
 | `dirFilter` | 上次停在哪个分类，下次进来还是它（文件夹被删会自动回到「全部」） |
 | `last` | `{ path, position, at }`：上次那首、听到第几秒、什么时候存的 |
@@ -373,7 +378,7 @@ node player.js --forget        # 只清 last，别的配置不动
 
 **底部操作提示条**贴在终端**最后一行**（下面不再留空行），整行铺深灰底（`48;5;236`）做成状态条：
 按键名亮青加粗（`38;5;117` + bold），说明文字浅灰（`38;5;250`），一眼能和歌词正文区分开。
-窄屏放不下时按**优先级**截断（顺序：空格 → m → ↑↓ → np → <> → ←→ → q → l → [] → +- → /），
+窄屏放不下时按**优先级**截断（顺序：空格 → m → ↑↓ → np → <> → ←→ → q → l → [] → +- → / → e），
 第 2 项 `m 循环` 会随按键变成 `m 单曲` / `m 随机`，既是快捷键提示也是当前模式显示。
 所以 80 列下仍然能看到 `q 退出`；再用 `-1` 列余量，避免贴底行写满整行时在部分终端触发换行滚动。
 
@@ -416,56 +421,30 @@ mpv 是独立进程，另有 30–40 MB，暂停时它不占 CPU。
 
 > 注：Windows 的 `process.cpuUsage` 精度是 15.6 ms 一个刻度，所以百分比只到 ±0.2% 的量级，别把小数点后两位当真。
 
-## 播放后端
+## 播放后端（只支持 mpv）
 
-程序会自动挑后端，也可以在命令行指定：
+现在只有一条路：mpv 走 `--input-ipc-server` 命名管道发 JSON 命令，暂停/seek/倍速/音量/均衡器全部实时，不用重启进程。
 
-| 后端 | 怎么用 | 能力 |
-|---|---|---|
-| **mpv.exe**（首选） | 自动探测，或 `--mpv <路径>` | 实时暂停/seek/音量/倍速；无窗口；启动到能播 **177 ms** |
-| mpv.net（同样支持，本机已卸载） | 同上 | 能力相同（同一个 libmpv），但启动 **426 ms**、自带 GUI 窗口需要 `ShowWindow` 藏掉 |
-| `ffplay`（回退） | `--backend ffplay` | 能放，但每次暂停/seek/调音量都要重启进程（167ms 空档），不支持倍速 |
-
-mpv 后端走 `--input-ipc-server` 命名管道发 JSON 命令，实测（mpv.net v7.1.2 / mpv v0.41）：
-
-| 操作 | 结果 |
+| 操作 | 结果（mpv v0.41 实测） |
 |---|---|
 | 暂停 | success，0.8s 内位置漂移 **0.000s**，**不重启进程** |
 | seek | 精确到目标值（109s → 110.15s，含正常播放推进） |
 | 倍速 2x | success，1 秒墙钟位置前进 **1.74s**（含插值误差） |
-| 音量 | 实时改，读回一致 |
+| 音量 / 均衡器 | 实时改，读回一致 |
 
-### 为什么不是 WMP / WinRT
+找不到 mpv 时程序**不会**退到别的播放器，而是直接退出并打印安装命令：
 
-最早试过系统自带的两条路，都不行：
+```
+Windows:        winget install --id shinchiro.mpv
+Debian/Ubuntu:  sudo apt install mpv
+Termux:         pkg install mpv
+```
 
-| 后端 | 结果 |
-|---|---|
-| WMP COM (`WMPlayer.OCX`) | 三种格式全部卡在 `playState=9`(Transitioning)，`currentPosition` 恒为 0 |
-| WinRT `Windows.Media.Playback.MediaPlayer` | `PlaybackState=None`，`Position` 恒为 0 |
-| **`ffplay` 进程** | ✅ 可用（作为回退） |
-| **mpv / mpv.net IPC** | ✅ 最佳 |
+也可以用 `--mpv <路径>` 指定可执行文件（mpv.net 同样认）。
 
-### ffplay 回退时的行为
-
-没装 mpv 时用 ffplay：位置靠本地时钟推算，暂停/seek 一律"记位置 + 杀进程 + 从新位置重启"，
-进度条准（±0.3s）、暂停准（0.000s 漂移），但每次操作有 167ms 静音间隙，且没有倍速。
-
-实际体验：
-
-- 进度条、时间显示准确（±0.3s，来自 `--selftest` 实测：从 5s 起播 1.5s 后显示 6.39s）
-- 暂停位置精确（实测 0.8s 内漂移 **0.000s**）
-- seek 到指定位置准确（实测目标 18.0s，1.2s 后显示 19.09s，即正常推进）
-- **代价**：每次暂停/恢复/seek/调音量有静音间隙，因为进程要重启
-
-关于这个间隙，做了两件事，也测了它的下限：
-
-1. **连按合并**：seek 之间 180ms、音量之间 220ms 内的连续操作只真正重启一次。
-   以前按住 `+` 调音量会一次堆一个进程、卡成幻灯片，现在整串只重启一次。
-2. **缩短探测**：加 `-probesize/-analyzeduration`，但对本地文件收益很小。
-
-实测 ffplay 的启动开销是 **167ms**（播 1 秒片段的墙钟 1167ms），这是"重启式 seek"的物理下限，
-代码层面压不下去。要彻底消除，只有换 MCI 那条路（见「已知限制」最后一条）。
+> 曾经有一个 ffplay 回退后端：位置靠本地时钟推算，暂停/seek 一律「记位置 → 杀进程 → 重启」，
+> 能放但没倍速，每次调音量/均衡器都有一次静音间隙，还让文档和测试长期背着两套行为。
+> 2026-11-30 起删除，只保留 mpv。
 
 ## 目录结构
 
@@ -479,7 +458,6 @@ term-player/
 ├─ config.json        曲库目录 / 播放模式 / 音量 / 倍速 / 视图 / 上次进度（跟着文件夹走）
 ├─ dist/              `pack-release.ps1` 的输出（可删）
 ├─ lib/
-│  ├─ backend.js      ffplay 后端（时钟推算 + 重启式 seek）
 │  ├─ backend-mpv.js  mpv 后端（命名管道 JSON IPC）
 │  ├─ library.js      目录扫描
 │  ├─ remote.js       远程库客户端（抓 /api/list、生成带 url 的 song）
@@ -494,7 +472,7 @@ term-player/
 │  ├─ toolsearch.js   在 PATH 与常见安装位置里找可执行文件（ffprobe / mpv 共用）
 │  ├─ hide-window.ps1 把 mpv.net 的 GUI 窗口藏掉（mpv.exe 无窗口，调用无害）
 │  └─ check-window.ps1 数一个进程有几个可见窗口（排障用）
-└─ test/              384 项零依赖单元测试 + 格式/匹配/窗口自检
+└─ test/              427 项零依赖单元测试 + 格式/匹配/窗口自检
 ```
 
 ## 移动文件夹 / 换机器
@@ -519,7 +497,7 @@ tp                      # 新终端里直接可用
 （`musicDir` / `playMode` / `volume` / `speed` / `viewMode` / `last`）。
 不想要 `tp` 这个命令，删掉 `%USERPROFILE%\.local\bin\tp.cmd` 即可（不改 PATH、不写注册表）。
 
-**换机器要额外准备**：`mpv.exe`（或用 `--mpv` 指定路径 / 用 ffplay 回退）和 `ffprobe`（PATH 上或 `C:\ffmpeg\bin`）。
+**换机器要额外准备**：`mpv.exe`（或用 `--mpv` 指定路径）和 `ffprobe`（PATH 上或 `C:\ffmpeg\bin`）。
 
 ## 已知限制
 
@@ -535,19 +513,17 @@ tp                      # 新终端里直接可用
 - 播放列表是当前目录树的快照，不支持手动排序或拖拽
 - 元数据是**按需探**的：列表里还没滚动到的曲目时长显示 `--:--`，滚到附近 0.5 秒内补齐（第一次运行如此；之后走缓存，几乎瞬时就有了）。
   探测连续失败 3 次会显示「读不出元信息」，不再无限重试（坏文件不会让 ffprobe 每 0.5 秒起一次）
-- `ffplay` 音量只能重启进程生效，调音量会有一次短暂静音
+- **100% 以上是数字增益**：200% 并不等于「响一倍」，而是把波形整体放大，动态范围小的歌容易削波；300% 以上不建议。需要保险就在均衡器面板里打开限幅器（`alimiter`）
 - **没接 Windows MCI**：实测 `mciSendString` 对 mp3 的 open/play/pause/seek 全部可用、位置精确到毫秒、
   暂停零漂移，理论上能给 mp3 做到无间隙暂停/seek；但（1）只覆盖 mp3/wav，本库 72 首 flac 用不了，
   （2）`open` 返回 0 不等于能出声（flac 就是 rc=0 但静音），（3）Node 调 `winmm.dll` 需要 FFI，
-  得再挂一个常驻 PowerShell 代理进程。权衡后没做——`ffplay` 方案只多 0.1–0.3s 间隙，功能是完整的。
+  得再挂一个常驻 PowerShell 代理进程。权衡后没做——MCI 只覆盖 mp3/wav，而 mpv 的 IPC 已经能做到实时暂停/seek/倍速，收益抵不上多一个常驻进程。
 
 - **多声道文件会降混成立体声**：mpv 启动参数里带了 `--audio-channels=stereo`。
   原因不是偏好，是必须——库里有 `12 声道 / channel_layout=unknown` 的 ogg，
   mpv 的 WASAPI 输出遇到这种布局会**直接崩溃**（`0xC0000005` 访问违例，`--audio-channels=auto-safe` 也拦不住）。
   实测强制 stereo 后：9 个 ogg 全部可播，mp3/flac/m4a 不受影响。
 
-- **倍速只有 mpv 后端支持**：`ffplay` 没有运行时变速能力（`-af atempo` 只能启动时指定，改了要重启进程），
-  用 ffplay 时按 `<` / `>` 会提示"当前后端不支持倍速"。装了 mpv / mpv.net 就自动有了。
 - **mpv.net 的窗口会被自动藏起来**：它是 GUI 程序，`--no-video --force-window=no` 只关视频、不关它自己的主窗口，
   所以启动后会调用 `lib/hide-window.ps1` 用 `ShowWindow(SW_HIDE)` 把它藏掉，切歌后也会再藏一次。
   实测：进程有 10 个顶层窗口，**可见 0 个**，音频照常（位置持续前进）。mpv.exe 本身无窗口，这个调用对它无害。
@@ -569,7 +545,7 @@ tp                      # 新终端里直接可用
 ## 自检
 
 ```powershell
-node test/run-tests.js              # 384 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换/导出面/远程库懒加载/歌词索引延迟加载
+node test/run-tests.js              # 427 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换/导出面/远程库懒加载/歌词索引延迟加载/均衡器（10 段 / 前置 / 低音高音 / 限幅）与音量上限
 node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、seek、暂停、文件监视
 ```
 
@@ -591,3 +567,5 @@ node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、
 ## 许可证
 
 [MIT](LICENSE) © 2026 WZDSGLXDG
+
+
