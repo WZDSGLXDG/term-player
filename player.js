@@ -89,6 +89,7 @@ function parseArgs(argv) {
     else if (a === '--set-remote') { const v = argv[++i]; if (v) o.setRemote = v; }
     else if (a === '--remote') { const v = argv[++i]; if (v) o.remote = v; }
     else if (a === '--remote-token') { const v = argv[++i]; if (v) o.remoteToken = v; }
+    else if (a === '--remote-bitrate') { const v = Number(argv[++i]); if (v > 0) o.remoteBitrate = v; }
     else if (a === '--no-remote-mp3') o.remoteMp3 = false;
     else if (a === '--show-config') o.showConfig = true;
     else if (a === '--forget') o.forget = true;
@@ -410,6 +411,7 @@ async function loadRemoteLibrary(announce = false) {
       base: opts.remote,
       token: opts.remoteToken,
       mp3: opts.remoteMp3 !== false,
+      bitrate: opts.remoteBitrate || 0,
     });
     if (state.lib === 'remote' || (!state.localSongs.length && !state.songs.length)) {
       state.lib = 'remote';
@@ -592,8 +594,10 @@ async function playSong(song, startSec = 0, loadOpts = {}) {
   }
   loadLyricsFor(song);
   const src = song.url || song.path;   // 远程库：mpv 直接拉转码流
+  // 远程歌首播要等服务器把整首转成 192k mp3（慢的时候十几秒），本地的 4 秒超时不够用
+  const opts = { ...loadOpts, timeoutMs: song.url ? 30000 : 4000 };
   try {
-    await backend.load(src, dur, startSec, loadOpts);
+    await backend.load(src, dur, startSec, opts);
   } catch (e) {
     if (gen !== loadSeq) return;
     // mpv 失败时把它的 stderr 带出来：不然只看到「管道断开」，分不清是音频驱动还是拉流
@@ -1028,8 +1032,11 @@ function handleOneShotOptions() {
     if (!opts.remoteToken) { console.error('用 --set-remote 时还要给 --remote-token <token>'); process.exit(1); }
     const u = String(opts.setRemote);
     if (!/^https?:\/\//i.test(u)) { console.error('远程地址要以 http:// 或 https:// 开头: ' + u); process.exit(1); }
-    saveConfig({ remoteBase: u.replace(/\/+$/, ''), remoteToken: opts.remoteToken });
+    const patchRemote = { remoteBase: u.replace(/\/+$/, ''), remoteToken: opts.remoteToken };
+    if (opts.remoteBitrate) patchRemote.remoteBitrate = opts.remoteBitrate;
+    saveConfig(patchRemote);
     console.log('远程库已设为：' + u);
+    if (opts.remoteBitrate) console.log('远程转码码率：' + opts.remoteBitrate + ' kbps');
     console.log('以后直接运行 tp，本地库和远程库都在；按 r 在两者之间切换。');
     process.exit(0);
   }
@@ -1054,7 +1061,8 @@ function handleOneShotOptions() {
     console.log('  --set-dir <目录>        记住默认音乐目录，以后直接 node player.js');
     console.log('  --remote <URL>          连远程库（share-music 服务），和本地库并存，按 r 切换');
     console.log('  --remote-token <token>  远程库的访问 token');
-    console.log('  --no-remote-mp3         远程直接播原文件（默认拉 192k 转码流，省流量）');
+    console.log('  --remote-bitrate <kbps> 远程转码码率（64-320，默认按服务端 192k）');
+    console.log('  --no-remote-mp3         远程直接播原文件（默认拉转码流，省流量）');
     console.log('  --set-remote <URL>      把远程库记进配置（配合 --remote-token）');
     console.log('  --show-config           打印当前配置');
     console.log('  --forget                忘掉上次播放进度（其它配置不变）');
@@ -1104,6 +1112,7 @@ function mergeConfigIntoOpts(cfg) {
   // 远程库：命令行没给就用配置里记的
   if (!opts.remote && typeof cfg.remoteBase === 'string' && cfg.remoteBase) opts.remote = cfg.remoteBase;
   if (!opts.remoteToken && typeof cfg.remoteToken === 'string' && cfg.remoteToken) opts.remoteToken = cfg.remoteToken;
+  if (!opts.remoteBitrate && Number(cfg.remoteBitrate) > 0) opts.remoteBitrate = Number(cfg.remoteBitrate);
 }
 
 // 目录：命令行 > 配置 > 在终端里问一句；问出来的存进配置

@@ -433,6 +433,9 @@ const remoteMod = require('../lib/remote');
   const raw = remoteMod.toSong('http://h:1', 'tok', false, '', { name: 'a.mp3', size: 1, path: 'a.mp3' });
   ok(!/mp3=1/.test(raw.url), '关掉转码时 url 不带 mp3=1');
   eq(raw.relDir, '', '根目录的 relDir 为空串');
+  const br = remoteMod.toSong('http://h:1', 'tok', true, '', { name: 'a.mp3', size: 1, path: 'a.mp3' }, 128);
+  ok(/&br=128&t=tok$/.test(br.url), '指定码率时 url 带 br=128', br.url);
+  ok(!/br=/.test(raw.url), '没给码率时 url 不带 br');
 }
 
 console.log('\n== 本地库 / 远程库切换 ==');
@@ -640,6 +643,32 @@ const asyncChecks = (async () => {
     eq(slow.file, b.path, '后端最终载入的也是第二首');
     eq(P.state.loading, false, '载入结束 loading 复位');
     eq(P.state.sel, 0, 'follow:false（自动切歌）不把光标拽到正在播放那首');
+    P.setBackend(makeStub());
+  }
+
+  // 远程歌首播要先等服务器转码，4 秒不够；本地歌保持快速失败
+  console.log('\n== 远程歌的载入超时 ==');
+  {
+    const cap = { opts: null };
+    const stub = {
+      volume: 80, state: 'paused', file: null, duration: 0, position: 0, calls: [],
+      toggle() {}, seek() {}, setVolume() {}, stop() {}, pause() {}, resume() {}, dispose() {},
+      load(f, d, st, opts) {
+        cap.opts = opts;
+        this.calls.push(f);
+        this.file = f;
+        this.state = 'playing';
+        return Promise.resolve();
+      },
+    };
+    P.setBackend(stub);
+    const remote = { path: 'remote:/a.mp3', url: 'https://example.invalid/media?path=a&mp3=1', name: 'a', meta: { duration: 10 } };
+    const local = { path: path.join(tmp, 'music', '本地歌.mp3'), meta: { duration: 10 } };
+    P.state.view = [remote, local];
+    await P.playSong(remote, 0, { follow: false });
+    eq(cap.opts.timeoutMs, 30000, '远程歌最多等 30 秒（首播要转码）');
+    await P.playSong(local, 0, { follow: false });
+    eq(cap.opts.timeoutMs, 4000, '本地歌仍是 4 秒');
     P.setBackend(makeStub());
   }
 })();
