@@ -1,9 +1,11 @@
-# Cross-compile the Rust player for Android/Termux (aarch64-linux-android) with the Android NDK.
+# Cross-compile the Rust player for Android/Termux with the Android NDK (aarch64 by default, -Arch x86_64 for emulators).
 # Tested with NDK r27c (clang, API 24) on Windows.
-# Usage: powershell -ExecutionPolicy Bypass -File rust\scripts\build-android.ps1 [-Ndk <ndk dir>] [-Api 24] [-Check]
+# Usage: powershell -ExecutionPolicy Bypass -File rust\scripts\build-android.ps1 [-Ndk <ndk dir>] [-Api 24] [-Arch aarch64|x86_64] [-Check]
 param(
     [string]$Ndk = $(if ($env:ANDROID_NDK_HOME) { $env:ANDROID_NDK_HOME } elseif ($env:ANDROID_NDK_ROOT) { $env:ANDROID_NDK_ROOT } else { '' }),
     [int]$Api = 24,
+    [ValidateSet('aarch64', 'x86_64')]
+    [string]$Arch = 'aarch64',
     [switch]$Check
 )
 $ErrorActionPreference = 'Stop'
@@ -12,17 +14,19 @@ if (-not $Ndk -or -not (Test-Path $Ndk)) {
     exit 1
 }
 $bin = Join-Path $Ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin'
-$cc = Join-Path $bin "aarch64-linux-android$Api-clang.cmd"
+$target = "$Arch-linux-android"
+$cc = Join-Path $bin "$target$Api-clang.cmd"
 if (-not (Test-Path $cc)) {
     Write-Host "NDK toolchain not found: $cc"
     exit 1
 }
-$target = 'aarch64-linux-android'
 $env:PATH = "$bin;$env:PATH"
-$env:CC_aarch64_linux_android = $cc
-$env:AR_aarch64_linux_android = Join-Path $bin 'llvm-ar.exe'
-$env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $cc
-$env:CARGO_TARGET_AARCH64_LINUX_ANDROID_AR = Join-Path $bin 'llvm-ar.exe'
+$envName = $Arch + '_linux_android'
+$cargoName = ($Arch + '_linux_android').ToUpper()
+Set-Item -Path "Env:CC_$envName" -Value $cc
+Set-Item -Path "Env:AR_$envName" -Value (Join-Path $bin 'llvm-ar.exe')
+Set-Item -Path "Env:CARGO_TARGET_${cargoName}_LINKER" -Value $cc
+Set-Item -Path "Env:CARGO_TARGET_${cargoName}_AR" -Value (Join-Path $bin 'llvm-ar.exe')
 Push-Location (Join-Path $PSScriptRoot '..')
 if ($Check) {
     cargo check --target $target
