@@ -1,6 +1,6 @@
 # term-player Rust 重写整体计划
 
-> 状态：计划定稿（2026-12-20），尚未开工。
+> 状态：M0–M3 初版已实现并自检通过（2026-12-20）；M4 硬化/性能/跨平台待做，尚未切换 `tp`。
 > 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`，Node 版原样保留。
 
 ## 1. 已确认的决策
@@ -142,3 +142,11 @@ rust/
 2. 抓 Node 版基准帧；
 3. M1：本地扫描 + TUI 三列布局 + mpv IPC；
 4. 之后按里程碑推进，每个里程碑结束做成一次实机验证给你。
+
+## 10. 实现进展（2026-12-20）
+
+- 已建 `rust/` crate（lib `tp` + bin `tp`），模块：app / backend / config / eq / format / library / lyrics / paths / probe / remote / render / selftest / state / toolsearch / ui。
+- 实际选型与上表的差异：参数手写解析（保帮助/报错一致）、ANSI 渲染沿用 Node 算法（未用 ratatui）、`ureq` 用 native-tls（rustls 的 aws-lc 需 C 编译器）、文件监视用轮询（未用 notify）。详见 `rust/README.md`。
+- 验证：`cargo test` 54/0；`--rendertest` 40 组尺寸 0 超宽；`--selftest` 全过（约 7 s）；`--help`、`--show-config` 与 Node 一致；100×30 帧除脉冲相位外一致；Node 测试仍 431/0。
+- Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。
+- 待办：真实 TUI 交互实测、Termux/Linux 构建、性能基准、断言对照表与 golden 帧、切换安装。

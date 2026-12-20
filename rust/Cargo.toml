@@ -1,0 +1,30 @@
+[package]
+name = "term-player-rs"
+version = "0.1.0"
+edition = "2021"
+description = "term-player 的 Rust 重写：终端音乐播放器（mpv 后端）"
+license = "MIT"
+publish = false
+
+[lib]
+name = "tp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tp"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+crossterm = "0.28"
+icu_collator = "2.4"
+icu_locale_core = "2"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+encoding_rs = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

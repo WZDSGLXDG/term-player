@@ -555,6 +555,19 @@ node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、
 
 `--selftest` 会真的播放 2 秒（音量 5），并在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。
 
+## Rust 版（`rust-port` 分支，开发中）
+
+Node 版的 Rust 移植在 `rust/` 目录，目标是与 Node 版行为一致、共用 `config.json` 与 `meta-cache.json`，Node 版保留可回退。
+截至 2026-12-20：`cargo test` 54 项通过，`--rendertest` 40 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版一致；真实 TUI 交互、Termux/Linux 构建和性能基准尚未验证。
+
+```powershell
+cd rust
+cargo build --release
+.\target\release\tp.exe "<你的音乐目录>"
+```
+
+详见 [rust/README.md](rust/README.md) 与 [rust/PLAN.md](rust/PLAN.md)。
+
 ## 开发方式
 
 本项目由 **WZDSGLXDG** 与 **AI 编程助手「墨」（Claude）** 协作完成。
@@ -571,5 +584,4 @@ node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、
 ## 许可证
 
 [MIT](LICENSE) © 2026 WZDSGLXDG
-
 
