@@ -59,3 +59,4 @@ Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app
 - 远程播放实测（`examples/remote_play_e2e.rs`，`TP_AO=null` 静音）：扫描 221 首 183–191 ms；`/media?...&mp3=1&br=96` Range 请求返回 206、`audio/mpeg`、`Content-Range: bytes 0-2047/2208940`、前 2048 字节带 ID3 头；mpv 载入同一 URL 187–208 ms，播放 2.5 s 后 state=playing、pos≈2.50 s、dur≈183.5 s，seek 到 30 s 后 pos≈31.2 s，暂停 0.8 s 漂移 0.000 s，恢复后继续推进（32.01 s）。
 - Node `test/run-tests.js` 仍 431 通过 / 0 失败（Node 版未改动）。
 - `tests/remote_app.rs` 连续重跑 15 次稳定通过（0 失败）；`tests/remote_http.rs` 连续 15 次通过。
+- Android 交叉构建（Windows + NDK r27c，API 24，2026-12-20）：`cargo check --target aarch64-linux-android` 与 `cargo build --release --target aarch64-linux-android` 通过，产物 `rust/target/aarch64-linux-android/release/tp`（6,184,320 B，ELF64 AArch64 PIE，NEEDED 仅 `libdl.so`/`libc.so`）；`cargo test --no-run --target aarch64-linux-android` 编出全部测试二进制（未在 Android 上运行）；脚本 `rust/scripts/build-android.ps1`。Termux 真机待验证。
