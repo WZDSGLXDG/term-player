@@ -196,7 +196,7 @@ tp
 
 - Android/Termux 下 IPC socket 放 `$PREFIX/tmp`（TMPDIR 缺失时兜底）；默认音频输出 `--ao=aaudio,opensles,audiotrack,pulse`；IPC 重试 90 次（其它平台 50 次）。
 - 配置默认存在 `tp` 所在目录（或 `TP_CONFIG_DIR` 指定）；手机只连远程库即可，不需要本地音乐目录。
-- 也可在 Termux 内 `pkg install rust clang mpv ffmpeg` 后 `cargo build --release`（待实机验证）。**真机尚未验证**，有问题先回退 Node 版（`node player.js`）。
+- 也可在 Termux 内 `pkg install rust clang mpv ffmpeg` 后 `cargo build --release`（待实机验证）。已用 WSL + proot + qemu-aarch64-static 模拟 Termux 用户态跑通（mpv 0.42.0 / ffmpeg 9.1）：`--selftest --ao null` 全过（12.66–14.57 s）、`--rendertest` 28 组 0 超宽、PTY 下 TUI 切远程库 221 首并 mpv 远程播放成功（00:03/03:01）；**真实手机 Termux 的音频输出（aaudio/opensles）与 netd DNS 仍待验证**，有问题先回退 Node 版（`node player.js`）。
 
 ## 打包分发
 
@@ -574,7 +574,7 @@ node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、
 ## Rust 版（`rust-port` 分支，开发中）
 
 Node 版的 Rust 移植在 `rust/` 目录，目标是与 Node 版行为一致、共用 `config.json` 与 `meta-cache.json`，Node 版保留可回退。
-截至 2026-12-20：`cargo test` 94 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI；WSL Ubuntu 24.04 原生构建与自检/渲染/远程播放也已通过；Android 交叉构建（NDK r27c，`aarch64-linux-android`，`rust/scripts/build-android.ps1`）通过，但 Termux 真机尚未验证。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）。断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。
+截至 2026-12-20：`cargo test` 94 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI；WSL Ubuntu 24.04 原生构建与自检/渲染/远程播放也已通过；Android 交叉构建（NDK r27c，`aarch64-linux-android`，`rust/scripts/build-android.ps1`）通过，并在 WSL proot 模拟的 Termux 用户态下跑通 `--selftest --ao null`、`--rendertest` 与远程 TUI 播放；真实手机 Termux 的音频输出与 netd DNS 仍待验证。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）。断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。
 
 ```powershell
 cd rust
