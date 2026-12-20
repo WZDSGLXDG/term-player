@@ -188,8 +188,10 @@ mod tests {
 
     #[test]
     fn filter_independent_limiter() {
-        let mut eq = EqState::default();
-        eq.limit = true;
+        let mut eq = EqState {
+            limit: true,
+            ..EqState::default()
+        };
         assert_eq!(filter_for(&eq), "alimiter=limit=0.98");
         eq.on = true;
         assert_eq!(filter_for(&eq), "alimiter=limit=0.98");

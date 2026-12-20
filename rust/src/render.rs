@@ -152,13 +152,7 @@ pub fn current_lrc_index(lrc: Option<&Lrc>, pos: f64) -> i32 {
 /// 进度条：实心块 + 脉动播放头，比细线显眼。宽度恰好 `max(4, w)` 列。
 pub fn progress_bar(pos: f64, dur: f64, w: usize, now_ms: u64) -> String {
     let r = if dur > 0.0 { pos / dur } else { 0.0 };
-    let ratio = if r < 0.0 {
-        0.0
-    } else if r > 1.0 {
-        1.0
-    } else {
-        r
-    };
+    let ratio = r.clamp(0.0, 1.0);
     let width = w.max(4) as isize;
     let filled = js_round(ratio * width as f64) as isize;
     let pulse: &str = ["█", "▓", "▒"][((now_ms / 350) % 3) as usize];
@@ -772,7 +766,7 @@ fn render_now_playing(
         avail.min(opts.lyrics_lines)
     } else {
         let target = js_round(avail as f64 * 0.7) as isize;
-        let clamped = target.min(14).max(3) as usize;
+        let clamped = target.clamp(3, 14) as usize;
         avail.min(clamped)
     };
     // 剩余空间上下均分，让歌词块整体居中
@@ -1668,10 +1662,12 @@ mod tests {
 
     #[test]
     fn help_input_box_widths_and_cursor() {
-        let mut st = State::default();
-        st.input_mode = true;
-        st.filter = String::new();
-        st.view = vec![Song::default(), Song::default(), Song::default()];
+        let mut st = State {
+            input_mode: true,
+            filter: String::new(),
+            view: vec![Song::default(), Song::default(), Song::default()],
+            ..Default::default()
+        };
         let (line, cursor) = render_help(&st, 60);
         assert_eq!(ui::width(&plain(&line)), 59);
         assert!(plain(&line).contains('▏'));
@@ -1754,8 +1750,8 @@ mod tests {
             ..Default::default()
         });
         let opts = Opts::default();
-        for cols in [100usize, 80, 60, 40, 20] {
-            for rows in [24usize, 10] {
+        for cols in [120usize, 100, 84, 80, 76, 70, 60, 40, 20] {
+            for rows in [30usize, 24, 20, 18, 10] {
                 let f = render_lines(&st, None, &opts, cols, rows, 0);
                 assert_frame_sane(&f, cols, rows);
                 assert_eq!(f.cursor_col, 0);
@@ -1850,8 +1846,8 @@ mod tests {
             ..Default::default()
         });
         let opts = Opts::default();
-        for cols in [100usize, 80, 60, 40, 20] {
-            for rows in [24usize, 10] {
+        for cols in [120usize, 100, 84, 80, 76, 70, 60, 40, 20] {
+            for rows in [30usize, 24, 20, 18, 10] {
                 let f = render_lines(&st, None, &opts, cols, rows, 0);
                 assert_frame_sane(&f, cols, rows);
             }

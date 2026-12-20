@@ -214,7 +214,7 @@ impl MpvBackend {
         let lines: Vec<&str> = s
             .stderr_buf
             .trim()
-            .split(|c| c == '\r' || c == '\n')
+            .split(['\r', '\n'])
             .filter(|l| !l.is_empty())
             .collect();
         let tail: Vec<&str> = lines.iter().rev().take(2).rev().cloned().collect();
@@ -251,10 +251,7 @@ impl MpvBackend {
         }
         let err = s.stderr_buf.trim();
         if !err.is_empty() {
-            let lines: Vec<&str> = err
-                .split(|c| c == '\r' || c == '\n')
-                .filter(|l| !l.is_empty())
-                .collect();
+            let lines: Vec<&str> = err.split(['\r', '\n']).filter(|l| !l.is_empty()).collect();
             let tail: Vec<&str> = lines.iter().rev().take(3).rev().cloned().collect();
             parts.push(format!("mpv 报错: {}", tail.join(" | ")));
         }
@@ -325,8 +322,7 @@ impl MpvBackend {
         let mut child = cmd.spawn().map_err(|e| {
             let mut s = self.shared.lock().unwrap();
             s.exit_info = format!("spawn 失败: {}", e);
-            let _ = s
-                .events
+            s.events
                 .push_back(BackendEvent::Error(format!("spawn 失败: {}", e)));
             format!("spawn 失败: {}", e)
         })?;
@@ -649,15 +645,13 @@ impl MpvBackend {
             s.file_loaded = Some((gen, tx));
         }
         let r = self.send(&["loadfile", file, "replace"]);
-        match r {
-            Ok(resp) => {
-                if let Some(err) = resp.get("error").and_then(|e| e.as_str()) {
-                    if !err.is_empty() && err != "success" {
-                        return Err(format!("loadfile 失败: {}", err));
-                    }
+        {
+            let resp = r?;
+            if let Some(err) = resp.get("error").and_then(|e| e.as_str()) {
+                if !err.is_empty() && err != "success" {
+                    return Err(format!("loadfile 失败: {}", err));
                 }
             }
-            Err(e) => return Err(e),
         }
         if gen != self.shared.lock().unwrap().load_gen {
             return Ok(());
@@ -867,10 +861,7 @@ impl Drop for MpvBackend {
 
 fn feed_reader_bytes(shared: &Arc<Mutex<Shared>>, buf: &mut Vec<u8>, data: &[u8]) {
     buf.extend_from_slice(data);
-    loop {
-        let Some(pos) = buf.iter().position(|b| *b == b'\n') else {
-            break;
-        };
+    while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
         let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
         let line = String::from_utf8_lossy(&line_bytes);
         let line = line.trim();
@@ -925,7 +916,7 @@ fn reader_loop_win(shared: Arc<Mutex<Shared>>, mut file: std::fs::File) {
         let mut avail: u32 = 0;
         let ok = unsafe {
             PeekNamedPipe(
-                file.as_raw_handle() as *mut std::ffi::c_void,
+                file.as_raw_handle(),
                 std::ptr::null_mut(),
                 0,
                 std::ptr::null_mut(),
@@ -1093,9 +1084,11 @@ mod tests {
 
     #[test]
     fn volume_clamps_to_volume_max() {
-        let mut o = BackendOpts::default();
-        o.volume_max = 200.0;
-        o.volume = 300.0;
+        let o = BackendOpts {
+            volume: 300.0,
+            volume_max: 200.0,
+            ..Default::default()
+        };
         let b = MpvBackend::new(o);
         assert_eq!(b.volume(), 200.0);
         b.set_volume(50.0);

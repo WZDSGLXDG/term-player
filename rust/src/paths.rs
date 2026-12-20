@@ -12,7 +12,7 @@ pub fn normalize(p: &Path) -> PathBuf {
         match c {
             Component::CurDir => {}
             Component::ParentDir => {
-                if matches!(out.components().last(), Some(Component::Normal(_))) {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
                     out.pop();
                 }
             }

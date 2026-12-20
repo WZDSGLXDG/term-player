@@ -548,6 +548,9 @@ pub fn split_keys(chunk: &str) -> Vec<String> {
 }
 
 // ---------------- App ----------------
+/// 一首等待远程歌词回包的请求（歌 path、歌 name、接收端）。
+pub type PendingLyric = (String, String, Receiver<Result<Option<String>, String>>);
+
 pub struct App {
     pub state: State,
     pub opts: Opts,
@@ -563,7 +566,7 @@ pub struct App {
     pub pending_load: Option<Receiver<(u64, Result<(), String>)>>,
     pub pending_remote: Option<Receiver<Result<Vec<Song>, String>>>,
     pub remote_announce: bool,
-    pub pending_lyrics: Vec<(String, String, Receiver<Result<Option<String>, String>>)>,
+    pub pending_lyrics: Vec<PendingLyric>,
     pub last_meta_kick: u64,
     pub last_idle_render: u64,
     pub render_error_logged: bool,

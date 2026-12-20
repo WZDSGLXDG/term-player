@@ -1,6 +1,6 @@
 # term-player Rust 重写整体计划
 
-> 状态：M0–M3 初版已实现并自检通过（2026-12-20）；M4 硬化/性能/跨平台待做，尚未切换 `tp`。
+> 状态：M0–M3 已实现并通过验证；M4 硬化/性能/文档大部分完成，Termux/Linux 构建与切换 `tp` 待做（2026-12-20）。
 > 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`，Node 版原样保留。
 
 ## 1. 已确认的决策
@@ -147,6 +147,9 @@ rust/
 
 - 已建 `rust/` crate（lib `tp` + bin `tp`），模块：app / backend / config / eq / format / library / lyrics / paths / probe / remote / render / selftest / state / toolsearch / ui。
 - 实际选型与上表的差异：参数手写解析（保帮助/报错一致）、ANSI 渲染沿用 Node 算法（未用 ratatui）、`ureq` 用 native-tls（rustls 的 aws-lc 需 C 编译器）、文件监视用轮询（未用 notify）。详见 `rust/README.md`。
-- 验证：`cargo test` 54/0；`--rendertest` 40 组尺寸 0 超宽；`--selftest` 全过（约 7 s）；`--help`、`--show-config` 与 Node 一致；100×30 帧除脉冲相位外一致；Node 测试仍 431/0。
+- 验证：`cargo test` 64/0（54 lib + 9 `app_behaviour` + 1 golden 27 帧）；`cargo clippy --all-targets` 0 警告；`cargo fmt` 通过；`--rendertest` 28 组（120/100/80/76/70/60/40 × 30/24/20/18）0 超宽；`--selftest` 全过（6.82 s）；`--help`、`--show-config` 与 Node 逐字节一致；Node 测试仍 431/0。
+- 测试：`rust/tests/golden/` 27 帧 golden（`tests/golden_frames.rs`）与 Node 逐行全等；`rust/tests/app_behaviour.rs` 9 项行为集成；断言对照表 `rust/tests/PARITY.md`（33 块，标出 🟡/⬜ 待补）。
+- 实测：Windows Terminal + pwsh 7 真实 TUI 交互、退出恢复正常；PowerShell 5.1 不再要求。
+- 性能（`rust/scripts/bench.ps1`，219 首，5 次中位）：`--help` Node 61.8 ms / Rust 30.1 ms；`--rendertest 100x30` 136.1 / 75.3 ms；峰值 RSS Node ~72 MB / Rust ~11 MB。
 - Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。
-- 待办：真实 TUI 交互实测、Termux/Linux 构建、性能基准、断言对照表与 golden 帧、切换安装。
+- 待办：Termux/Linux 构建（交叉目标未装）；补齐 PARITY 中 ⬜/🟡 项；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。

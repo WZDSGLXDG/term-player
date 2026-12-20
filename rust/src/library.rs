@@ -300,7 +300,7 @@ pub fn rebuild_dirs(
         let parts = split_dir(&k);
         if k != ROOT_DIR_NAME {
             for i in 1..parts.len() {
-                keys.insert(parts[..i].join(&std::path::MAIN_SEPARATOR.to_string()));
+                keys.insert(parts[..i].join(std::path::MAIN_SEPARATOR_STR));
             }
         }
     }

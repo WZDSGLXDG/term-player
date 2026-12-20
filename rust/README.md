@@ -27,14 +27,29 @@ cargo build --release
 - 文件监视：800ms/1200ms 轮询（跨平台一致），自动刷新歌曲与歌词。
 - `--rendertest`、`--selftest`、`--show-config`、`--help` 已可用。
 
-## 验证结果
+## 验证结果（2026-12-20 复测）
 
-- `cargo test`：54 passed / 0 failed。
-- `tp.exe --rendertest` 矩阵（120/100/80/76/70/60/40 × 30/24/20/18）：超宽 0 行。
-- `tp.exe "$env:TEMP\tp-rs-music" --selftest`：扫描 / 歌词命中 / 播放 / seek / 暂停 / 倍速 / 暂停载入 / 文件监视全部 OK（约 7 s）。
-- 100×30 帧与 Node 版比对：仅进度条播放头脉冲字符随时间相位不同（`█/▓/▒`），静止帧一致。
+- `cargo test`：64 passed / 0 failed（54 lib + 9 `app_behaviour` + 1 `golden_frames`，golden 含 27 帧）。
+- `cargo clippy --all-targets`：0 警告；`cargo fmt` 通过。
+- `--rendertest` 矩阵（120/100/80/76/70/60/40 × 30/24/20/18 = 28 组）：超宽 0 行。
+- 单元测试里列表/歌词视图宽度循环覆盖 120/100/84/80/76/70/60/40/20 × 30/24/20/18/10。
+- `tp.exe "$env:TEMP\tp-rs-music" --selftest`：扫描 / 歌词命中 / 播放 / seek / 暂停 / 倍速 / 暂停载入 / 文件监视全部 OK（约 6.8 s）。
+- 27 个 golden 帧与 Node 版逐行全等（渲染去 ANSI 后比对，含 list/lyrics/搜索/EQ 面板/远程/窄屏）。
 - `--show-config`、`--help` 与 Node 版逐字节一致。
 - Node 原测试仍 431/0 通过。
+- 真实 TUI 已在 Windows Terminal + pwsh 7 中实测（键盘操作、列表/歌词视图、退出恢复）。PowerShell 5.1 不再作为支持目标（其控制台不解析 alt-screen 序列）。
+
+## 性能对比（2026-12-20，`D:\glx\Music` 219 首，`rust/scripts/bench.ps1`）
+
+每个场景先预热 1 次，再交替测量 5 次；取中位数。`--rendertest` 是冷启动代理（扫描 + 建歌词索引 + 渲染一帧后退出），不是真实 TUI 首帧计时。
+
+| 场景 | Node（ms） | Rust（ms） | 加速 | Node 峰值 RSS | Rust 峰值 RSS |
+|---|---:|---:|---:|---:|---:|
+| `--help` | 61.8 | 30.1 | 2.1x | 58.5 MB | 2.0 MB |
+| `--rendertest 100x30` | 136.1 | 75.3 | 1.8x | 71.9 MB | 10.6 MB |
+| `--rendertest 120x30` | 139.4 | 71.1 | 2.0x | 72.0 MB | 10.5 MB |
+
+RSS 是轮询采样到的 `PeakWorkingSet64`，属于近似值。结果符合 PLAN M4 目标方向（Rust 峰值内存 ~11 MB < 20 MB）。
 
 ## 与 PLAN.md 的差异
 
@@ -45,7 +60,6 @@ cargo build --release
 
 ## 待办
 
-- 真实 TUI 交互（Windows Terminal / PowerShell 5.1）实测与 Termux/Linux 构建。
-- 性能基准（首帧、RSS、CPU）。
-- 逐条断言对照表（M2 验收项）与 golden 帧测试。
-- 切换安装位置（先保留 Node 版一个版本周期）。
+- Termux/Linux 构建（交叉编译目标未装，`static.rust-lang.org` 受限；需手机上 cargo 或可用镜像）。
+- 断言对照表里标注 ⬜/🟡 的剩余自动化（`rust/tests/PARITY.md`）。
+- 连续使用观察后，再把 `tp` 命令切换到 Rust 版（Node 版保留一个版本周期）。

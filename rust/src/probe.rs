@@ -391,9 +391,11 @@ mod tests {
         let cache_path = d.join("meta-cache.json");
         let mut store = ProbeStore::new();
         store.open_disk(&cache_path.to_string_lossy());
-        let mut m = Meta::default();
-        m.ok = true;
-        m.duration = 10.0;
+        let m = Meta {
+            ok: true,
+            duration: 10.0,
+            ..Default::default()
+        };
         store.remember(&f.to_string_lossy(), 3, 1000.0, &m);
         assert!(store.flush_now());
         assert!(cache_path.exists());

@@ -1,0 +1,473 @@
+//! 应用层行为测试：按键分发、搜索过滤、分类切换、播放模式、音量/均衡器面板、
+//! 库扫描与增量复用、进度持久化。
+//!
+//! 这些是 Node 版 `test/run-tests.js` 里「按键行为 / 搜索过滤 / 分类切换 / 播放模式 /
+//! 记忆播放进度」等区块的 Rust 对应；渲染层另有 `tests/golden_frames.rs` 逐帧对齐。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tp::app::{self, App};
+use tp::backend::{BackendOpts, MpvBackend};
+use tp::config::ConfigStore;
+use tp::library::{Meta, Song};
+use tp::state::Opts;
+
+fn tmp(tag: &str) -> PathBuf {
+    let mut p = std::env::temp_dir();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    p.push(format!(
+        "tp-rs-behaviour-{}-{}-{}",
+        tag,
+        std::process::id(),
+        nanos
+    ));
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn song(path: &str, rel_dir: &str) -> Song {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map(|(a, _)| a).unwrap_or(file);
+    Song {
+        path: path.to_string(),
+        base: stem.to_string(),
+        name: file.to_string(),
+        ext: ".mp3".to_string(),
+        rel_dir: rel_dir.to_string(),
+        rel_path: if rel_dir.is_empty() {
+            file.to_string()
+        } else {
+            format!("{}/{}", rel_dir, file)
+        },
+        size: 1,
+        mtime: 1.0,
+        ..Default::default()
+    }
+}
+
+fn meta(json: &str) -> Meta {
+    serde_json::from_str(json).unwrap()
+}
+
+fn dir_parts(parts: &[&str]) -> String {
+    parts.join(std::path::MAIN_SEPARATOR_STR)
+}
+
+fn app_with(tag: &str, songs: Vec<Song>) -> App {
+    let dir = tmp(tag);
+    let cfg = ConfigStore::new(dir.join("config.json"));
+    let mut app = App::new(Opts::default(), cfg);
+    app.cfg.set_persist(false);
+    app.state.songs = songs.clone();
+    app.state.local_songs = songs;
+    app.state.view = app.state.songs.clone();
+    app.rebuild_dirs();
+    app.state.sel = 0;
+    app
+}
+
+fn send(app: &mut App, s: &str) {
+    for k in app::split_keys(s) {
+        app.handle_key(&k);
+    }
+}
+
+fn with_backend(app: &mut App, volume: f64, volume_max: f64) {
+    let b = MpvBackend::new(BackendOpts {
+        volume,
+        volume_max,
+        ..Default::default()
+    });
+    app.backend = Some(Arc::new(b));
+}
+
+#[test]
+fn navigation_keys_move_selection_and_toggle_views() {
+    let songs = vec![
+        song("/m/a.mp3", ""),
+        song("/m/b.mp3", ""),
+        song("/m/c.mp3", ""),
+    ];
+    let mut app = app_with("nav", songs);
+    app.state.view_mode = "list".into();
+    send(&mut app, "\x1b[B\x1b[B");
+    assert_eq!(app.state.sel, 2);
+    send(&mut app, "\x1b[A");
+    assert_eq!(app.state.sel, 1);
+    send(&mut app, "j");
+    assert_eq!(app.state.sel, 2);
+    send(&mut app, "j"); // 末尾不再下移
+    assert_eq!(app.state.sel, 2);
+    send(&mut app, "k");
+    assert_eq!(app.state.sel, 1);
+    send(&mut app, "g");
+    assert_eq!(app.state.sel, 0);
+    send(&mut app, "G");
+    assert_eq!(app.state.sel, 2);
+    send(&mut app, "\x1b[H");
+    assert_eq!(app.state.sel, 0);
+    send(&mut app, "\x1b[F");
+    assert_eq!(app.state.sel, 2);
+    send(&mut app, "\x1b[5~");
+    assert_eq!(app.state.sel, 0);
+    send(&mut app, "\x1b[6~");
+    assert_eq!(app.state.sel, 2);
+    assert_eq!(app.state.view_mode, "list");
+    send(&mut app, "\x1b");
+    assert_eq!(app.state.view_mode, "lyrics");
+    send(&mut app, "\x1b");
+    assert_eq!(app.state.view_mode, "list");
+}
+
+#[test]
+fn search_input_filters_and_clears() {
+    let mut a = song("/m/1.mp3", "");
+    a.base = "迷鸟".into();
+    a.name = "迷鸟.mp3".into();
+    let mut b = song("/m/2.mp3", "");
+    b.base = "晴天".into();
+    b.name = "晴天.mp3".into();
+    let mut c = song("/m/3.mp3", "");
+    c.base = "星尘".into();
+    c.name = "星尘.mp3".into();
+    c.meta = Some(meta(r#"{"ok":true,"artist":"洛天依","album":"专辑X"}"#));
+    let mut app = app_with("search", vec![a, b, c]);
+
+    send(&mut app, "/");
+    assert!(app.state.input_mode);
+    send(&mut app, "晴天");
+    assert_eq!(app.state.filter, "晴天");
+    assert_eq!(app.state.view.len(), 1);
+    assert_eq!(app.state.view[0].base, "晴天");
+    // 退格删掉一个字 → 词重新变宽
+    send(&mut app, "\x7f");
+    assert_eq!(app.state.filter, "晴");
+    // 输入模式里 q 是普通字符，不退出
+    send(&mut app, "q");
+    assert_eq!(app.state.filter, "晴q");
+    send(&mut app, "\r");
+    assert!(!app.state.input_mode);
+    assert!(app.state.message.contains("过滤："));
+
+    // 输入框 Esc：清空过滤并恢复全部
+    send(&mut app, "/");
+    assert!(app.state.input_mode);
+    send(&mut app, "\x1b");
+    assert!(!app.state.input_mode);
+    assert!(app.state.filter.is_empty());
+    assert_eq!(app.state.view.len(), 3);
+
+    // 按艺人和专辑也能搜到
+    app.state.filter = "专辑x".into();
+    app.apply_filter();
+    assert_eq!(app.state.view.len(), 1);
+    assert_eq!(app.state.view[0].base, "星尘");
+}
+
+#[test]
+fn dir_filter_cycles_and_shows_only_direct_children() {
+    let sleep = dir_parts(&["中V", "眠"]);
+    let songs = vec![
+        song("/m/root.mp3", ""),
+        song("/m/纯音乐/a.mp3", "纯音乐"),
+        song("/m/中V/b.mp3", "中V"),
+        song("/m/中V/眠/c.mp3", &sleep),
+        song("/m/中V/眠/d.mp3", &sleep),
+    ];
+    let mut app = app_with("dirs", songs);
+    let names: Vec<String> = app.state.dirs.iter().map(|d| d.name.clone()).collect();
+    assert!(names.iter().any(|n| n == &sleep));
+    assert!(names.iter().any(|n| n == "中V"));
+
+    send(&mut app, "]");
+    let first = names[0].clone();
+    assert_eq!(app.state.dir_filter.as_deref(), Some(first.as_str()));
+    assert!(!app.state.view.is_empty());
+    assert!(app.state.view.iter().all(|s| app::App::in_dir(s, &first)));
+
+    // 切到「中V\眠」只含它的两首，不含「中V」直属那首
+    app.state.dir_filter = Some(sleep.clone());
+    app.apply_filter();
+    assert_eq!(app.state.view.len(), 2);
+    // 选中「中V」只有直属的一首
+    app.state.dir_filter = Some("中V".into());
+    app.apply_filter();
+    assert_eq!(app.state.view.len(), 1);
+    assert_eq!(app.state.view[0].base, "b");
+
+    // 切一圈回到「全部」（names 里没有 None 项，要多按一次）
+    app.state.dir_filter = None;
+    app.apply_filter();
+    let total = names.len() as i32;
+    for _ in 0..=total {
+        app.cycle_dir(1);
+    }
+    assert_eq!(app.state.dir_filter, None);
+    assert_eq!(app.state.view.len(), 5);
+    assert!(app.state.message.contains("分类：全部"));
+}
+
+#[test]
+fn play_modes_cycle_and_shuffle_deck_keeps_current_last() {
+    let songs: Vec<Song> = (0..4).map(|i| song(&format!("/m/{}.mp3", i), "")).collect();
+    let mut app = app_with("modes", songs);
+    assert_eq!(app.state.play_mode, "all");
+
+    assert_eq!(App::next_play_mode_id("all", 1), "one");
+    assert_eq!(App::next_play_mode_id("one", 1), "shuffle");
+    assert_eq!(App::next_play_mode_id("shuffle", 1), "all");
+    assert_eq!(App::next_play_mode_id("all", -1), "shuffle");
+
+    send(&mut app, "m");
+    assert_eq!(app.state.play_mode, "one");
+    assert!(app.state.message.contains("播完重播这首"));
+    send(&mut app, "m");
+    assert_eq!(app.state.play_mode, "shuffle");
+    assert!(app.state.message.contains("随机"));
+    send(&mut app, "M");
+    assert_eq!(app.state.play_mode, "one");
+
+    // 洗牌牌堆：全部索引各一次，当前索引压在最底
+    let deck = app.refill_shuffle_deck(1);
+    assert_eq!(deck.len(), 4);
+    assert_eq!(deck.last().copied(), Some(1));
+    let mut sorted = deck.clone();
+    sorted.sort();
+    assert_eq!(sorted, vec![0, 1, 2, 3]);
+
+    // 单曲模式：列表播完仍返回当前
+    app.state.play_mode = "one".into();
+    app.state.view = app.state.songs.clone();
+    app.state.playing = Some(app.state.view[1].clone());
+    assert_eq!(app.next_index(1, true), 1);
+
+    // 列表模式：循环
+    app.state.play_mode = "all".into();
+    app.state.playing = Some(app.state.view[3].clone());
+    assert_eq!(app.next_index(1, false), 0);
+    app.state.playing = Some(app.state.view[0].clone());
+    assert_eq!(app.next_index(-1, false), 3);
+
+    // 随机模式：从预先放好的牌堆里取
+    app.state.play_mode = "shuffle".into();
+    app.state.shuffle_deck = vec![2, 3];
+    app.state.playing = Some(app.state.view[1].clone());
+    assert_eq!(app.next_index(1, false), 3);
+}
+
+#[test]
+fn volume_keys_step_five_below_100_and_ten_above() {
+    let songs = vec![song("/m/a.mp3", "")];
+    let mut app = app_with("vol", songs);
+    with_backend(&mut app, 80.0, 200.0);
+    send(&mut app, "+");
+    assert_eq!(app.backend.as_ref().unwrap().volume(), 85.0);
+    assert_eq!(app.state.message, "音量 85%");
+    send(&mut app, "++++"); // 90, 95, 100, 110
+    assert_eq!(app.backend.as_ref().unwrap().volume(), 110.0);
+    send(&mut app, "-");
+    assert_eq!(app.backend.as_ref().unwrap().volume(), 100.0);
+    send(&mut app, "-");
+    assert_eq!(app.backend.as_ref().unwrap().volume(), 95.0);
+    // 上限受 volume_max 约束
+    let mut app2 = app_with("vol2", vec![song("/m/a.mp3", "")]);
+    with_backend(&mut app2, 190.0, 200.0);
+    send(&mut app2, "+++");
+    assert_eq!(app2.backend.as_ref().unwrap().volume(), 200.0);
+    assert_eq!(app2.state.message, "音量 200%");
+}
+
+#[test]
+fn eq_panel_keys_adjust_and_toggle() {
+    let mut app = app_with("eq", vec![song("/m/a.mp3", "")]);
+    with_backend(&mut app, 80.0, 200.0);
+
+    // 没有后端时 e 不开面板
+    let mut no_backend = app_with("eq-no", vec![song("/m/a.mp3", "")]);
+    send(&mut no_backend, "e");
+    assert_eq!(no_backend.state.eq_panel, None);
+
+    send(&mut app, "e");
+    assert_eq!(app.state.eq_panel, Some(0));
+    // 第一项是前置增益，右加 1 dB
+    send(&mut app, "\x1b[C\x1b[C");
+    assert_eq!(app.state.eq.preamp, 2);
+    assert_eq!(app.state.message, "前置增益 +2 dB");
+    send(&mut app, "\x1b[D");
+    assert_eq!(app.state.eq.preamp, 1);
+
+    // 向下走 10 项到 16 kHz 段，把增益推上去
+    for _ in 0..10 {
+        send(&mut app, "\x1b[B");
+    }
+    let items = tp::eq::items();
+    let band_label = items[app.state.eq_panel.unwrap()].label.clone();
+    let sel_idx = app.state.eq_panel.unwrap();
+    send(&mut app, "\x1b[C");
+    match &items[sel_idx].kind {
+        tp::eq::EqKind::Band(i) => assert_eq!(app.state.eq.gains[*i], 1),
+        other => panic!("expected band, got {:?}", other),
+    }
+    assert!(app.state.message.contains(&band_label));
+
+    // 从第 10 项往上 10 次回到第 0 项；再按一次上键应环绕到最后一项（限幅器）
+    for _ in 0..10 {
+        send(&mut app, "\x1b[A");
+    }
+    assert_eq!(app.state.eq_panel, Some(0));
+    send(&mut app, "\x1b[A");
+    let last = items.len() - 1;
+    assert_eq!(app.state.eq_panel, Some(last));
+    assert!(!app.state.eq.limit);
+    send(&mut app, "\x1b[C");
+    assert!(app.state.eq.limit);
+    assert_eq!(app.state.message, "限幅器：开");
+
+    // 空格开关均衡器总开关（面板内，不退出面板）
+    assert!(!app.state.eq.on);
+    send(&mut app, " ");
+    assert!(app.state.eq.on);
+    assert_eq!(app.state.eq_panel, Some(last));
+
+    // e 关闭面板并给出提示
+    send(&mut app, "e");
+    assert_eq!(app.state.eq_panel, None);
+    assert_eq!(app.state.message, "均衡器已开启");
+}
+
+#[test]
+fn rescan_reuses_unchanged_songs_and_drops_removed_playing() {
+    let dir = tmp("rescan");
+    let sleep_name = dir_parts(&["中V", "眠"]);
+    let music = dir.join("music");
+    std::fs::create_dir_all(music.join("中V").join("眠")).unwrap();
+    std::fs::write(music.join("a.mp3"), b"x").unwrap();
+    std::fs::write(music.join("中V").join("眠").join("b.mp3"), b"yy").unwrap();
+
+    let cfg = ConfigStore::new(dir.join("config.json"));
+    let mut app = App::new(Opts::default(), cfg);
+    app.cfg.set_persist(false);
+    app.opts.dir = Some(music.to_string_lossy().into_owned());
+    assert!(app.rescan(false));
+    assert_eq!(app.state.local_songs.len(), 2);
+    assert_eq!(app.state.view.len(), 2);
+    assert!(app
+        .state
+        .dirs
+        .iter()
+        .any(|d| d.name == sleep_name && d.count == 1));
+    assert!(!app.rescan(true)); // 没有变化 → 早退
+
+    // 新增一首 → 重新扫描，新增的进库；已探测过的旧歌保留 meta
+    let a_path = app
+        .state
+        .local_songs
+        .iter()
+        .find(|s| s.base == "a")
+        .unwrap()
+        .path
+        .clone();
+    app.update_song(&a_path, |s| {
+        s.meta = Some(meta(r#"{"ok":true,"title":"A"}"#))
+    });
+    std::fs::write(music.join("c.mp3"), b"zzz").unwrap();
+    assert!(app.rescan(true));
+    assert_eq!(app.state.local_songs.len(), 3);
+    assert_eq!(app.state.view.len(), 3);
+    let a_after = app
+        .state
+        .local_songs
+        .iter()
+        .find(|s| s.base == "a")
+        .unwrap();
+    assert!(a_after.meta.is_some(), "未变动的歌应复用旧对象与元数据");
+
+    // 选中并正在播放 a；删掉它后 rescan 应停止播放并提示
+    let ai = app.state.view.iter().position(|s| s.base == "a").unwrap();
+    app.state.sel = ai;
+    app.state.playing = Some(app.state.view[ai].clone());
+    std::fs::remove_file(music.join("a.mp3")).unwrap();
+    assert!(app.rescan(true));
+    assert!(app.state.playing.is_none());
+    assert!(
+        app.state.message.contains("当前歌曲已被移除"),
+        "message = {}",
+        app.state.message
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn switch_lib_moves_between_local_and_remote() {
+    let mut l1 = song("/m/a.mp3", "");
+    l1.base = "本地".into();
+    l1.name = "本地.mp3".into();
+    let mut r1 = song("/m/b.mp3", "");
+    r1.base = "远程".into();
+    r1.name = "远程.mp3".into();
+    r1.url = Some("http://x/media?path=b.mp3".into());
+    let mut app = app_with("switch", vec![l1]);
+    app.state.remote_songs = vec![r1];
+    // 清空已有远程库时的初始状态
+    assert_eq!(app.state.lib, "local");
+    send(&mut app, "r");
+    assert_eq!(app.state.lib, "remote");
+    assert_eq!(app.state.view.len(), 1);
+    assert_eq!(app.state.view[0].base, "远程");
+    assert!(app.state.message.contains("已切到远程库（1 首）"));
+    send(&mut app, "r");
+    assert_eq!(app.state.lib, "local");
+    assert_eq!(app.state.view[0].base, "本地");
+    assert!(app.state.message.contains("已切回本地库（1 首）"));
+
+    // 本地为空时不切到本地
+    let mut remote_only = app_with("switch2", vec![]);
+    remote_only.state.lib = "remote".into();
+    remote_only.state.remote_songs = vec![song("/m/r.mp3", "")];
+    remote_only.switch_lib();
+    assert_eq!(remote_only.state.lib, "remote");
+    assert!(remote_only.state.message.contains("本地库是空的"));
+
+    // 没配置远程库时给出提示
+    let mut no_remote = app_with("switch3", vec![song("/m/a.mp3", "")]);
+    send(&mut no_remote, "r");
+    assert_eq!(no_remote.state.lib, "local");
+    assert!(no_remote.state.message.contains("没有配置远程库"));
+}
+
+#[test]
+fn save_play_state_writes_resume_point_and_eq() {
+    let dir = tmp("state");
+    let cfg_path = dir.join("config.json");
+    let mut app = app_with("state-app", vec![song("/m/a.mp3", "")]);
+    app.cfg = ConfigStore::new(cfg_path.clone());
+    app.cfg.set_persist(true);
+    app.cfg.load();
+    with_backend(&mut app, 90.0, 200.0);
+    let b = app.backend.clone().unwrap();
+    b.debug_set("/m/a.mp3", 200.0, "playing", 42.5);
+    app.state.playing = Some(song("/m/a.mp3", ""));
+    app.state.view_mode = "lyrics".into();
+    app.state.eq.on = true;
+    app.state.eq.preamp = 3;
+    app.cycle_play_mode(1); // all → one，顺带写进 config.playMode
+    assert!(app.save_play_state(true));
+    let text = std::fs::read_to_string(&cfg_path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let last = &v["last"];
+    assert_eq!(last["path"], "/m/a.mp3");
+    let pos = last["position"].as_f64().unwrap();
+    assert!((pos - 43.0).abs() <= 1.0, "position = {}", pos);
+    assert_eq!(v["viewMode"], "lyrics");
+    assert!(v["dirFilter"].is_null());
+    assert_eq!(v["eqOn"], true);
+    assert_eq!(v["eqPreamp"], 3);
+    assert_eq!(v["playMode"], "one");
+    assert_eq!(v["volume"], 90);
+    let _ = std::fs::remove_dir_all(&dir);
+}

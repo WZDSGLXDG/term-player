@@ -507,10 +507,8 @@ pub fn match_song(song: &Song, index: &[LyricItem]) -> Option<LyricMatch> {
                 }
             }
         }
-        if score < 80 && !item.title.is_empty() {
-            if song_keys.iter().any(|k| k == &item.title) {
-                score = score.max(80);
-            }
+        if score < 80 && !item.title.is_empty() && song_keys.iter().any(|k| k == &item.title) {
+            score = score.max(80);
         }
         if score < 60 {
             for k in &item.keys {
@@ -618,7 +616,7 @@ mod tests {
             name: "迷鸟.flac".into(),
             ..Default::default()
         };
-        let m = match_song(&s, &[item.clone()]).unwrap();
+        let m = match_song(&s, std::slice::from_ref(&item)).unwrap();
         assert_eq!(m.score, 100);
         s.base = "01. 迷鸟 - 洛天依".into();
         s.meta = Some(Meta {
