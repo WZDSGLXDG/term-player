@@ -34,6 +34,13 @@ $notes = @(
   '  tp',
   '',
   'Config is stored next to the tp binary (or set TP_CONFIG_DIR).',
+  '',
+  'Optional native build inside Termux (verified in Termux userland on an API 30 x86_64 emulator):',
+  '  pkg install rust clang mpv ffmpeg',
+  '  cargo vendor vendor',
+  '  mkdir -p .cargo && printf ''[source.crates-io]\nreplace-with = "vendored-sources"\n[source.vendored-sources]\ndirectory = "vendor"\n'' > .cargo/config.toml',
+  '  sh rust/scripts/termux-build.sh --offline',
+  '',
   'Not yet verified on a real Android device.'
 )
 [IO.File]::WriteAllLines((Join-Path $dest 'README-termux.txt'), $notes, (New-Object System.Text.UTF8Encoding($false)))
