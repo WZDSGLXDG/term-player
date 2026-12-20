@@ -1,0 +1,144 @@
+# term-player Rust 重写整体计划
+
+> 状态：计划定稿（2026-12-20），尚未开工。
+> 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`，Node 版原样保留。
+
+## 1. 已确认的决策
+
+| 项目 | 决定 |
+|---|---|
+| 范围 | 先只重写 `term-player` 播放器；`share-music` 服务端保持 Node，HTTP 接口不动 |
+| 代码位置 | 同一仓库，新增 `rust/` 子目录 + 开发分支；Node 版保留可对照、可回退 |
+| 平台节奏 | Windows 先跑通，之后补 Termux / Linux |
+| 验收标准 | 功能对齐 + 尽量逐帧对齐现有布局（现有 `--rendertest` 矩阵和帧输出做基准） |
+| 切换方式 | Rust 版稳定后再接替 `tp`；Node 版保留一个版本周期，随时可回退 |
+
+已定默认（有异议随时说）：
+
+- 二进制名 `tp`（Windows 产出 `tp.exe`，替换现在 `~/.local/bin/tp.cmd` 的位置）；
+- 与 Node 版**共用** `config.json` 和 `meta-cache.json`（字段和格式保持兼容，这样切换/回退设置不丢）；
+- 新分支名 `rust-port`。
+
+## 2. 现状基线（main @ f3632ab）
+
+- Node 版：3841 行（`player.js` 1309 + `lib/` 2532），测试 1598 行 / 431 个断言。
+- 播放后端只支持 mpv：Windows 命名管道 / Termux Unix socket，JSON IPC；`ffprobe` 探测本地元数据。
+- 远程库：`lib/remote.js` 递归拉 `/api/list`，媒体交给 mpv 直接拉 `/media?...&mp3=1&t=...`（可带 `&br=` 码率）。
+- 配置 `config.json` 键：`musicDir`、`ao`、`volume`、`volumeMax`、`speed`、`playMode`、`viewMode`、`dirFilter`、`last`、`lyricsDirs`、`remoteBase`、`remoteToken`、`remoteBitrate`、`eqOn`、`eqGains`、`eqPreamp`、`eqBass`、`eqTreble`、`eqLimit` 等。
+- 工具链：本机 `rustc` / `cargo` 1.99 已装。
+
+## 3. 技术选型
+
+| 用途 | 选型 | 对应 Node 模块 |
+|---|---|---|
+| TUI 绘制/输入 | `ratatui` + `crossterm`（自定义 widget 保留三列布局）；`unicode-width` 算 CJK 宽度 | `lib/render.js`、`lib/ui.js`、`player.js` 输入分支 |
+| 配置 | `serde_json`，原子写（tmp + rename）、损坏保护、10 秒节流、`pathKey` 大小写无关 | `lib/config.js`、`lib/paths.js` |
+| 本地库 | `std::fs` 递归扫描 + 多级分类统计 | `lib/library.js`、`player.js` `rebuildDirs` |
+| 歌词 | `regex` 解析 LRC、头部噪音剥离、匹配/索引/热重载 | `lib/lyrics.js` |
+| 远程库 | `ureq`（rustls）同步 GET `/api/list`、`/api/lyrics`，15 秒超时 | `lib/remote.js` |
+| 播放后端 | 调 `mpv --input-ipc-server=...`；Windows 命名管道 `\\.\pipe\...`，Unix `UnixStream`；独立读写线程 + 超时 | `lib/backend-mpv.js` |
+| 元数据 | 继续调 `ffprobe`（JSON 输出），3 次失败标记、mtime+size 增量缓存 | `lib/probe.js` |
+| 均衡器 | 10 段 + 前置/低音/高音/限幅，拼成 mpv `af` 字符串 | `lib/eq.js` |
+| 命令行 | `clap` | `player.js` 的参数解析 |
+| 文件变化 | `notify`（Termux 不可用时退回定时轮询） | `watchDirs` / rescan |
+| 自检 | `--selftest` / `--rendertest` 对照移植 | `lib/selftest.js` |
+
+## 4. 模块划分
+
+```
+rust/
+  Cargo.toml               # 单 crate：lib + bin（bin 名 tp）
+  PLAN.md
+  src/
+    main.rs                # 参数解析 + 模式分发（TUI / rendertest / selftest / show-config ...）
+    app.rs                 # 状态机、按键处理、播放模式、EQ 面板、定时器
+    config.rs              # config.json 读写/续播/保护
+    paths.rs               # pathKey、路径规范化
+    library.rs             # 扫描、音频后缀、多级分类树
+    lyrics.rs              # LRC 解析、头部剥离、匹配、索引、热更新
+    remote.rs              # /api/list、/api/lyrics、媒体 URL/码率
+    probe.rs               # ffprobe + 元数据缓存
+    eq.rs                  # 均衡器
+    format.rs              # 时间/大小格式化
+    ui/
+      mod.rs
+      render.rs            # 三列布局、树、歌曲列表、歌词、EQ 面板、帮助栏
+      width.rs             # 可见宽度、截断、内边距（ANSI 不计宽）
+      input.rs             # 键位解析（方向键转义、Windows 按键）
+    backend/
+      mod.rs               # Backend trait
+      mpv.rs               # mpv 启动、IPC、事件、加载超时、退出清理
+    selftest.rs
+  tests/                   # 单元/快照/集成
+    golden/                # 从 Node 版抓的帧基线
+```
+
+## 5. 里程碑
+
+### M0 脚手架 + 兼容层（0.5–1 天）
+
+- 建 cargo 工程、bin 名 `tp`、模块骨架；`cargo fmt` / `clippy` 可用。
+- 参数解析（帮助、`--show-config`、`--set-dir`、`--set-remote` 等）与 `config.json` 读写兼容：原子写、损坏保护、`last` 续播规则、`pathKey`。
+- 验收：读取现有 `config.json` 不丢字段；`--show-config` 与 Node 版输出一致；`cargo test` 通过。
+
+### M1 本地播放 MVP（2–3 天）
+
+- 扫描本地库、多级分类树、三列布局（左树 / 中歌曲 / 右歌词区）、搜索、切歌；路由与滚动。
+- mpv IPC：启动/退出清理、播放/暂停/seek/音量/倍速、加载超时（本地 4 s / 远程 30 s）、断线处理。
+- 验收：用 Rust 版完整试听一遍本地库；现有 `--rendertest` 宽度矩阵 0 超宽；关键尺寸帧与 Node 版一致。
+
+### M2 功能对齐（3–5 天）
+
+- 歌词：LRC 解析、头部噪音剥离、匹配规则、滚动高亮、热重载、增量索引。
+- 播放模式（顺序/循环/随机）、断点续播、音量上限（默认 200，最高 600）。
+- 10 段均衡器面板（前置/低音/高音/限幅）、实时生效、配置持久化。
+- 元数据探测与缓存、目录变化自动刷新、自检 `--selftest`、歌词/分类/提示栏的边界与宽度规则。
+- 验收：现有 431 个断言的行为逐条对应（表格记录在 `rust/tests/PARITY.md`，能测的都自动化）；真实 mpv 集成测试通过。
+
+### M3 远程库 + 移动端（2–3 天）
+
+- 远程列表/歌词拉取、token、`--remote-bitrate`、`/media?...&mp3=1&br=...`、`r` 切换本地/远程、`--set-remote` 保留码率。
+- Termux：Unix socket、`--ao=aaudio`、Android 构建（机上 cargo 或交叉编译）；Linux 桌面同理可用。
+- 验收：连接现有 share-music，远程播放/拖动/搜索/歌词正常；手机端能启动并播放。
+
+### M4 硬化、打包与切换（2–3 天）
+
+- 终端边界：窗口缩放、Ctrl+C、异常退出恢复终端（panic hook）、非 TTY 行为、PowerShell 5.1/Windows Terminal 实测。
+- 性能对比：冷启动到首帧、常驻内存、CPU；目标首帧 < 100 ms（Node 实测约 140 ms）、RSS < 20 MB（Node 约 70 MB）。
+- 打包：`cargo build --release` 单 exe；`tp.cmd` 保留作回退；更新 README 与交接文档。
+- 验收：连续使用 3 天无回归 → 切换 `tp` 到 Rust；Node 版保留一个版本周期。
+
+粗估总量 **约 10–15 个工作日**（按里程碑推进，每个里程碑做完停下来实机确认）。
+
+## 6. 测试与验收方式
+
+- **行为对照**：把现有 `test/run-tests.js` 的 431 个断言分成清单，逐条移植为 Rust 单测/集成测试；暂时无法自动化的标注原因。
+- **帧快照**：从 Node 版抓关键画面（树/列表/歌词/搜索/EQ 面板，宽 100/80/76/60/40 × 多种行数，含 200×30 宽屏）存 `tests/golden/`；Rust 渲染去 ANSI 后逐行比对，差异视为回归（有意改进单独记录）。
+- **矩阵**：`--rendertest` 复刻，所有组合要求 0 超宽。
+- **真实集成**：本机 mpv 播放本地 flac/mp3、IPC 命令、退出清理；远程库连本机 share-music（现有服务端不动）。
+- **性能基准**：脚本记录 Node/Rust 各自的冷启动到首帧、RSS、CPU。
+
+## 7. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| Windows 命名管道 / Unix socket 行为差异 | 封装在 `backend/mpv.rs`，抽象成同一接口；Windows 先做，Termux 后补；失败带诊断信息 |
+| 终端原始模式、退出恢复、旧控制台兼容 | crossterm + panic hook 恢复终端；PowerShell 5.1、Windows Terminal、重定向场景都测 |
+| 中文宽字符/emoji/ANSI 宽度对不齐 | 统一 `visible_width` 模块；用 Node 版规则 + 快照帧双重校验 |
+| 双版本共用配置/缓存互相影响 | 配置字段兼容读写；缓存只在格式确认兼容后共用，否则 Rust 用独立缓存文件 |
+| 远程网络延迟/超时 | 复用已验证的超时/缓存参数；不阻塞界面线程 |
+| 范围蔓延 | 只对齐 Node 版已有功能；新需求先记 backlog，不进本期 |
+| Termux 构建链 | 先保证能交叉编译或手机上 `cargo build`；不可行则 Termux 暂留 Node 版并在文档注明 |
+
+## 8. 不在本期范围
+
+- `share-music` 服务端（鉴权/Range/转码缓存）保持 Node，不改接口；
+- 新增功能（波形、封面图、网页端等）不主动加；
+- GUI/非终端形态。
+
+## 9. 开工顺序
+
+1. M0：`rust/` 下建 cargo 工程 + 骨架 + 配置兼容层；
+2. 抓 Node 版基准帧；
+3. M1：本地扫描 + TUI 三列布局 + mpv IPC；
+4. 之后按里程碑推进，每个里程碑结束做成一次实机验证给你。
