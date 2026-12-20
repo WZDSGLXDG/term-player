@@ -66,6 +66,17 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 
 RSS 是轮询采样到的 `PeakWorkingSet64`，属于近似值。结果符合 PLAN M4 目标方向（Rust 峰值内存 ~11 MB < 20 MB）。
 
+### 真实 TUI 首帧（2026-12-20，`rust/scripts/bench-firstframe.py`，140x40，`D:\glx\Music` 221 首）
+
+在 Windows ConPTY 伪终端里启动真实 TUI，计时到收到第一帧帧头 `♪`（`setup` 首字节 / `alt` 进备用屏 / `frame` 首帧）。需要 `pip install pywinpty`；脚本用临时副本跑，不会动仓库里的 config/meta-cache。
+
+| 场景 | Node | Rust |
+|---|---:|---:|
+| 暖 meta-cache（预热 1 次后交替 5 次取中位） | 83.0 ms | 22.1 ms |
+| 清空 meta-cache 后首次（各 1 次） | 104.0 ms | 137.8 ms |
+
+暖缓存下 Rust 约 3.7 倍快、达到 PLAN 的 <100 ms 目标；`setup` 约 6 ms（终端查询），进备用屏 Node ~79 ms / Rust ~20 ms。**无缓存首启 Rust 比 Node 慢**（~138 vs ~104 ms）：Node 只同步等 lookahead 几首、其余 `--:--` 后台补；Rust 首帧前同步探测可见行以显示真实时长。两者都只计到首帧，不是冷盘基准。
+
 ## 与 PLAN.md 的差异
 
 - 参数解析：手写（不用 clap），为了与 Node 版报错/帮助文字完全一致。
