@@ -34,12 +34,21 @@ fn is_timeout(e: &ureq::Error) -> bool {
     matches!(e, ureq::Error::Timeout(_))
 }
 
-fn http_get(url: &str, accept: &str) -> Result<(u16, String), String> {
-    let config = ureq::Agent::config_builder()
+fn agent_config() -> ureq::config::Config {
+    // ureq 3 的默认 provider 是 Rustls；本 crate 用的是 native-tls 特性（不拉 aws-lc 的 C 编译链），
+    // 必须在配置里显式选 NativeTls，否则 https 请求会直接 panic。
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
+        .build()
+}
+
+fn http_get(url: &str, accept: &str) -> Result<(u16, String), String> {
+    let agent = ureq::Agent::new_with_config(agent_config());
     match agent.get(url).header("accept", accept).call() {
         Ok(mut res) => {
             let status = res.status().as_u16();
@@ -279,5 +288,15 @@ mod tests {
         assert_eq!(s.rel_dir, "中V\\眠");
         assert!(s.url.unwrap().contains("mp3=1&br=192&t=tok"));
         assert!(s.lyric_url.unwrap().contains("/api/lyrics?path="));
+    }
+
+    #[test]
+    fn http_client_uses_native_tls_provider() {
+        // 回归：ureq 3 默认走 Rustls，只开 native-tls 特性时会 panic；必须显式选 NativeTls。
+        let cfg = agent_config();
+        assert_eq!(
+            cfg.tls_config().provider(),
+            ureq::tls::TlsProvider::NativeTls
+        );
     }
 }

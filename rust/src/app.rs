@@ -1159,6 +1159,15 @@ impl App {
     }
 
     // ---------------- 播放 ----------------
+    /// 载入超时：远程歌首播要等 share-music 转码，给 30 s；本地歌 4 s 快速失败。
+    pub fn load_timeout_ms(song: &Song) -> u64 {
+        if song.url.is_some() {
+            30000
+        } else {
+            4000
+        }
+    }
+
     pub fn play_song(&mut self, song_in: Song, start_sec: f64, load_opts: &LoadOpts, follow: bool) {
         self.load_seq += 1;
         let gen = self.load_seq;
@@ -1211,7 +1220,7 @@ impl App {
         let src = song.url.clone().unwrap_or_else(|| song.path.clone());
         let lo = LoadOpts {
             paused: load_opts.paused,
-            timeout_ms: if song.url.is_some() { 30000 } else { 4000 },
+            timeout_ms: Self::load_timeout_ms(&song),
         };
         let be = match &self.backend {
             Some(b) => b.clone(),
@@ -1234,31 +1243,38 @@ impl App {
         self.play_song(song, start_sec, load_opts, follow);
     }
 
+    /// 处理一次载入结果：只有最新一次发出的载入（gen == load_seq）才能落状态；
+    /// 慢的旧载入回来时静默丢弃，避免把后一次切歌的状态改回去。
+    pub fn apply_load_result(&mut self, gen: u64, res: Result<(), String>) {
+        if gen != self.load_seq {
+            return;
+        }
+        self.state.loading = false;
+        if let Err(e) = res {
+            let mut why = e;
+            let tail = if self.state.backend_name == "mpv" {
+                self.backend
+                    .as_ref()
+                    .map(|b| b.stderr_tail(2000))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if !tail.is_empty() {
+                let cut: String = tail.chars().take(110).collect();
+                why.push_str(&format!("（mpv: {}）", cut));
+            }
+            let msg: String = why.chars().take(140).collect();
+            self.say(&format!("播放失败：{}", msg), 8000);
+        }
+    }
+
     fn poll_load(&mut self) {
         let Some(rx) = &self.pending_load else { return };
         match rx.try_recv() {
             Ok((gen, res)) => {
                 self.pending_load = None;
-                if gen == self.load_seq {
-                    self.state.loading = false;
-                    if let Err(e) = res {
-                        let mut why = e;
-                        let tail = if self.state.backend_name == "mpv" {
-                            self.backend
-                                .as_ref()
-                                .map(|b| b.stderr_tail(2000))
-                                .unwrap_or_default()
-                        } else {
-                            String::new()
-                        };
-                        if !tail.is_empty() {
-                            let cut: String = tail.chars().take(110).collect();
-                            why.push_str(&format!("（mpv: {}）", cut));
-                        }
-                        let msg: String = why.chars().take(140).collect();
-                        self.say(&format!("播放失败：{}", msg), 8000);
-                    }
-                }
+                self.apply_load_result(gen, res);
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {

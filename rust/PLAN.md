@@ -147,7 +147,8 @@ rust/
 
 - 已建 `rust/` crate（lib `tp` + bin `tp`），模块：app / backend / config / eq / format / library / lyrics / paths / probe / remote / render / selftest / state / toolsearch / ui。
 - 实际选型与上表的差异：参数手写解析（保帮助/报错一致）、ANSI 渲染沿用 Node 算法（未用 ratatui）、`ureq` 用 native-tls（rustls 的 aws-lc 需 C 编译器）、文件监视用轮询（未用 notify）。详见 `rust/README.md`。
-- 验证：`cargo test` 64/0（54 lib + 9 `app_behaviour` + 1 golden 27 帧）；`cargo clippy --all-targets` 0 警告；`cargo fmt` 通过；`--rendertest` 28 组（120/100/80/76/70/60/40 × 30/24/20/18）0 超宽；`--selftest` 全过（6.82 s）；`--help`、`--show-config` 与 Node 逐字节一致；Node 测试仍 431/0。
+- 验证：`cargo test` 79/0（55 lib + 9 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 1 golden 27 帧）；`cargo clippy --all-targets` 0 警告；`cargo fmt` 通过；`--rendertest` 28 组（120/100/80/76/70/60/40 × 30/24/20/18）0 超宽；`--selftest` 全过（6.82 s）；`--help`、`--show-config` 与 Node 逐字节一致；Node 测试仍 431/0。
+- 2026-12-20 补测：远程 HTTPS 实联（`examples/remote_e2e.rs`）初跑暴露 ureq 3 默认 Rustls 未开特性会 panic，已改为显式 NativeTls 并加回归单测；真实 share-music 扫描 221 首约 190–230 ms，歌词抽样命中，新增 `tests/remote_http.rs` 本地 HTTP stub 覆盖 /api/list 递归、401、/api/lyrics 200/404/500。
 - 测试：`rust/tests/golden/` 27 帧 golden（`tests/golden_frames.rs`）与 Node 逐行全等；`rust/tests/app_behaviour.rs` 9 项行为集成；断言对照表 `rust/tests/PARITY.md`（33 块，标出 🟡/⬜ 待补）。
 - 实测：Windows Terminal + pwsh 7 真实 TUI 交互、退出恢复正常；PowerShell 5.1 不再要求。
 - 性能（`rust/scripts/bench.ps1`，219 首，5 次中位）：`--help` Node 61.8 ms / Rust 30.1 ms；`--rendertest 100x30` 136.1 / 75.3 ms；峰值 RSS Node ~72 MB / Rust ~11 MB。

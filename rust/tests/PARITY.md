@@ -4,13 +4,13 @@ Node 基线：`test/run-tests.js`（2026-12-20，431 通过 / 0 失败，31 个�
 状态：✅ 有对应自动测试（快照/单测/集成）；🟡 行为已移植，自动覆盖部分条目或由 golden 帧/自检/手测间接覆盖；⬜ 尚未自动化。
 条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 431）。
 
-Rust 侧自动测试共 64 项（`cargo test`）：54 lib 单测 + 9 `tests/app_behaviour.rs` 集成测试 + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
+Rust 侧自动测试共 79 项（`cargo test`）：55 lib 单测 + 9 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
 另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（约 6.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
 
 | # | Node 断言块（条数） | Rust 覆盖 | 状态 |
 |---|---|---|---:|
-| 1 | 参数解析（7） | `app::parse_args`（`src/app.rs:111`）；`--help`/`--show-config` 输出已与 Node 对照，尚无逐条单测 | 🟡 |
-| 2 | 按键序列解析（6） | `app::split_keys`（`src/app.rs:509`）；方向键/空格等已在 TUI 实测；无单测 | 🟡 |
+| 1 | 参数解析（7） | `tests/args_and_keys.rs`：默认值/目录/歌词/音量上下限/出发时间/模式/远程/均衡器/后端校验共 6 个测试；`--help`/`--show-config` 与 Node 逐字节一致 | ✅ |
+| 2 | 按键序列解析（6） | `tests/args_and_keys.rs`：普通字符/方向键/翻页/Home/End/未知 CSI 吞掉/单独 Esc 共 3 个测试 | ✅ |
 | 3 | 路径规范化（3） | `paths.rs`: `resolve_is_lexical_and_absolute`、`key_normalizes_case_on_windows`、`relative_descendant` | ✅ |
 | 4 | 库扫描（2） | `library.rs`: `audio_extensions`、`zh_paths_sorted_like_node` | ✅ |
 | 5 | 按键行为（11） | `tests/app_behaviour.rs` 导航/搜索/分类/模式/音量/EQ/切换；`--selftest` 播放控制 | 🟡 |
@@ -21,11 +21,11 @@ Rust 侧自动测试共 64 项（`cargo test`）：54 lib 单测 + 9 `tests/app_
 | 10 | 刷新后光标位置（12） | `render.rs`: `draw_frame_full_and_diff`、`clip_visible_*`、`pad_visible_*`；golden 27 帧 | 🟡 |
 | 11 | 分类切换（17） | `app_behaviour::dir_filter_cycles_and_shows_only_direct_children`、`library::dirs_have_ancestors_and_direct_counts`、`numeric_sorting` | 🟡 |
 | 12 | 播放模式（20） | `app_behaviour::play_modes_cycle_and_shuffle_deck_keeps_current_last`；`--selftest` | 🟡 |
-| 13 | 远程库 song 形状（11） | `remote.rs`: `to_song_builds_urls`；`app.rs` 远程字段移植 | 🟡 |
+| 13 | 远程库 song 形状（11） | `remote.rs::to_song_builds_urls`；`tests/remote_http.rs`（真实 HTTP 往返：递归 `/api/list`、rel_dir/base/ext/size、`mp3=1&br=&t=` 与歌词 URL、compare_zh 排序）；`app.rs` 远程字段移植 | 🟡 |
 | 14 | 本地库 / 远程库切换（14） | `app_behaviour::switch_lib_moves_between_local_and_remote` | 🟡 |
 | 15 | 元数据磁盘缓存（17） | `probe.rs`: `disk_cache_roundtrip_and_evict`、`parse_probe_json_extracts_meta` | 🟡 |
-| 16 | 切歌并发（5） | 逻辑已移植（load_seq 守卫），无并发自动化测试；`--selftest` 只覆盖单路 | ⬜ |
-| 17 | 远程歌的载入超时（2） | 已移植（本地 4 s / 远程 30 s），无自动化测试 | ⬜ |
+| 16 | 切歌并发（5） | `tests/args_and_keys.rs::stale_load_result_is_ignored`：旧的迟到载入（成功/失败）不会复位 loading 或报错；`--selftest` 覆盖单路 | 🟡 |
+| 17 | 远程歌的载入超时（2） | `tests/args_and_keys.rs::load_timeout_remote_30s_local_4s`（远程 30000 / 本地 4000）；`--selftest` 实测本地超时链路 | ✅ |
 | 18 | 列表显示名（未探测元数据时）（7） | `format.rs`: `display_name_strips_number_and_tail`、`label_prefers_meta_title`、`info_bits_order` | ✅ |
 | 19 | 搜索输入框（11） | `app_behaviour::search_input_filters_and_clears`；`render.rs::help_input_box_widths_and_cursor`；golden `list-search` | ✅ |
 | 20 | 记忆播放进度（23） | `config.rs`: `resume_rules`、`play_state_record_rules`；`app_behaviour::save_play_state_writes_resume_point_and_eq` | ✅ |
@@ -45,15 +45,14 @@ Rust 侧自动测试共 64 项（`cargo test`）：54 lib 单测 + 9 `tests/app_
 
 ## 还需补齐的自动化（对应上表 ⬜/🟡 重点）
 
-1. `parse_args` 边界（未知参数、`--remote-bitrate`、`--eq-gains` 等）的 Rust 单测。
-2. `split_keys` 转义序列单测（方向键、PageUp/Down、未知 CSI）。
-3. 切歌并发（慢载入被后发起的载入覆盖）与远程 30 s 超时（可用参数缩短）。
-4. 分类切换/播放模式的逐条断言可继续从 Node 测试对搬。
-5. 远程库端到端（`/api/list`、`/api/lyrics`、`/media`）需要 share-music 实例；当前只有 URL 形状单测。
+1. 分类切换/播放模式的逐条断言可继续从 Node 测试对搬（`app_behaviour.rs` 已有基本覆盖）。
+2. 远程库：`tests/remote_http.rs` 已用本地 HTTP stub 覆盖 `/api/list` 递归、坏 token 401、`/api/lyrics` 200/404/500；另外 `examples/remote_e2e.rs` 对真实 share-music 跑通（221 首，约 190–230 ms，歌词能取到）。`/media` 字节流由 mpv 拉取，目前没有 Rust 侧直接校验。
+3. 切歌并发目前用 `apply_load_result(gen)` 守卫测试模拟迟到结果；如需逐条对齐 Node 的慢/快后端桩，可给 `App` 抽一层后端 trait。
 
 ## 其他验证
 
 - 与 Node 对照：`rust/tests/golden_frames.rs` 27 帧逐行相等（去 ANSI）；`--help`、`--show-config` 逐字节相同。
 - `--rendertest`：120/100/80/76/70/60/40 × 30/24/20/18 共 28 组，0 超宽。
 - `--selftest`：6.82 s，本地 mpv 播放 1.5 s、seek、暂停 0.8 s 漂移 0、恢复、2x 倍速、暂停载入、文件监视全 OK。
+- 远程 HTTPS 实测（`examples/remote_e2e.rs`，真实 `https://star.tail055963.ts.net:8443`）：扫描 221 首 187–226 ms；抽样 12 首取歌词 1 首命中（其余 404 无歌词）。回归测试 `remote.rs::http_client_uses_native_tls_provider` 守住 ureq 3 必须显式选 NativeTls（默认 Rustls 在未开该特性时会 panic）。
 - Node `test/run-tests.js` 仍 431 通过 / 0 失败（Node 版未改动）。
