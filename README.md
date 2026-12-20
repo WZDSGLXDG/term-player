@@ -182,6 +182,22 @@ node player.js --set-remote https://star.tail055963.ts.net:8443 --remote-token <
 - 长时间听建议先 `termux-wake-lock`，退出时 `termux-wake-unlock`。
 - 远程歌是 192k 转码流（`--no-remote-mp3` 可拉原文件），没有本地元数据（歌词会从服务端要，没有时才写「远程库没有歌词」）；目录、搜索、随机播放、进度条照常。
 
+### Rust 版（tp，Android aarch64 / Termux）
+
+交叉编译产物由 `rust/scripts/build-android.ps1` 生成，打包用 `rust/scripts/pack-android.ps1` → `dist/term-player-android-arm64-<日期>.zip`（含 `tp`、`README.md`、`LICENSE`、`README-termux.txt`）。把 zip 传到手机后用 Termux 解压：
+
+```sh
+pkg install mpv ffmpeg
+mkdir -p ~/.local/bin && cp tp ~/.local/bin/tp && chmod +x ~/.local/bin/tp
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc   # 若 ~/.local/bin 不在 PATH
+tp --set-remote https://star.tail055963.ts.net:8443 --remote-token <token>
+tp
+```
+
+- Android/Termux 下 IPC socket 放 `$PREFIX/tmp`（TMPDIR 缺失时兜底）；默认音频输出 `--ao=aaudio,opensles,audiotrack,pulse`；IPC 重试 90 次（其它平台 50 次）。
+- 配置默认存在 `tp` 所在目录（或 `TP_CONFIG_DIR` 指定）；手机只连远程库即可，不需要本地音乐目录。
+- 也可在 Termux 内 `pkg install rust clang mpv ffmpeg` 后 `cargo build --release`（待实机验证）。**真机尚未验证**，有问题先回退 Node 版（`node player.js`）。
+
 ## 打包分发
 
 ```powershell
