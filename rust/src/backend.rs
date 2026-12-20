@@ -102,12 +102,30 @@ fn is_android() -> bool {
             .unwrap_or(false)
 }
 
+#[cfg(not(windows))]
+fn socket_dir() -> PathBuf {
+    // Termux sets PREFIX=<prefix> and TMPDIR, but keep a fallback in case TMPDIR is unset:
+    // std::env::temp_dir() on Android may point at /data/local/tmp (not writable for the app).
+    if let Ok(prefix) = std::env::var("PREFIX") {
+        if prefix.contains("com.termux") {
+            let d = PathBuf::from(prefix).join("tmp");
+            if d.is_dir() {
+                return d;
+            }
+        }
+    }
+    std::env::temp_dir()
+}
+
 fn pipe_name() -> String {
     let pid = std::process::id();
     let ts = now_ms() % 100000;
     if cfg!(windows) {
         format!(r"\\.\pipe\term-player-{}-{}", pid, ts)
     } else {
+        #[cfg(not(windows))]
+        let mut p: PathBuf = socket_dir();
+        #[cfg(windows)]
         let mut p: PathBuf = std::env::temp_dir();
         p.push(format!("term-player-{}-{}.sock", pid, ts));
         p.to_string_lossy().into_owned()
