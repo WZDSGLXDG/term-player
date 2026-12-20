@@ -34,11 +34,24 @@ fn is_timeout(e: &ureq::Error) -> bool {
     matches!(e, ureq::Error::Timeout(_))
 }
 
-fn agent_config() -> ureq::config::Config {
-    // ureq 3 的默认 provider 是 Rustls；本 crate 用的是 native-tls 特性（不拉 aws-lc 的 C 编译链），
-    // 必须在配置里显式选 NativeTls，否则 https 请求会直接 panic。
+#[cfg(not(windows))]
+#[allow(deprecated)] // rustls 0.23.48+ 标 deprecate ring provider（无后量子算法）；aws-lc 需要 C 工具链，这里坚持 ring
+fn rustls_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::ring::default_provider())
+}
+
+pub fn agent_config() -> ureq::config::Config {
+    // ureq 3 的默认 provider 是 Rustls；必须显式选 provider，否则 https 请求会直接 panic。
+    // Windows 用系统 schannel（native-tls）；非 Windows 用 rustls + ring（纯 Rust 加密后端，
+    // 不依赖系统 OpenSSL 头文件，Termux/Linux 只需 C 编译器编 ring）。
+    #[cfg(windows)]
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
+        .build();
+    #[cfg(not(windows))]
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(rustls_provider())
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
@@ -291,12 +304,21 @@ mod tests {
     }
 
     #[test]
-    fn http_client_uses_native_tls_provider() {
-        // 回归：ureq 3 默认走 Rustls，只开 native-tls 特性时会 panic；必须显式选 NativeTls。
+    fn http_client_uses_expected_tls_provider() {
+        // 回归：ureq 3 默认走 Rustls，未开对应特性时会 panic；必须按平台显式选 provider。
         let cfg = agent_config();
+        #[cfg(windows)]
         assert_eq!(
             cfg.tls_config().provider(),
             ureq::tls::TlsProvider::NativeTls
         );
+        #[cfg(not(windows))]
+        {
+            assert_eq!(cfg.tls_config().provider(), ureq::tls::TlsProvider::Rustls);
+            assert!(cfg
+                .tls_config()
+                .unversioned_rustls_crypto_provider()
+                .is_some());
+        }
     }
 }

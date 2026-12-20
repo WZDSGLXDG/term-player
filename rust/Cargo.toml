@@ -21,8 +21,16 @@ regex = "1"
 crossterm = "0.28"
 icu_collator = "2.4"
 icu_locale_core = "2"
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
 encoding_rs = "0.8"
+
+# Windows 用系统 schannel（native-tls）；非 Windows（Linux / Termux）用 rustls + ring，
+# 纯 Rust 加密后端不依赖系统 OpenSSL 头文件（Termux/Linux 原生构建只需 C 编译器）。
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 [profile.release]
 opt-level = 3

@@ -70,14 +70,14 @@ RSS 是轮询采样到的 `PeakWorkingSet64`，属于近似值。结果符合 PL
 
 - 参数解析：手写（不用 clap），为了与 Node 版报错/帮助文字完全一致。
 - TUI 绘制：沿用 Node 的 ANSI 渲染算法 + `crossterm` 输入/终端，未引入 ratatui/unicode-width（宽度按 Node 的 `visWidth` 规则移植在 `render.rs` 中）。
-- HTTP：`ureq` 用 `native-tls`（Windows 走系统 schannel；rustls 依赖的 aws-lc 需要 C 编译器，本机没有）。ureq 3 默认 provider 是 Rustls，必须在 `Agent` 配置里显式设 `TlsProvider::NativeTls`，否则 https 会 panic（`remote.rs::agent_config`）。
+- HTTP：`ureq` 按平台选 TLS 后端——Windows 用 `native-tls`（系统 schannel）；非 Windows（Linux / Termux）用 `rustls + ring`（纯 Rust 加密后端，不依赖 OpenSSL 头文件/库，`remote.rs::rustls_provider` 显式装 ring provider，避免 aws-lc 的 C 工具链）。ureq 3 的默认 provider 是 Rustls，必须在 `Agent` 配置里显式设 provider，否则 https 会 panic（`remote.rs::agent_config`）；`examples/remote_play_e2e` 复用同一个 `agent_config()`。
 - 文件监视：轮询（未用 notify）。
 - 测试跨平台：路径相关 fixture 用 `MAIN_SEPARATOR`；golden 逐行比较前把 `\` 归一为 `/`（golden 文本由 Windows Node 生成，`dir` 用 `X:/m` 让两端 basename 都是 `m`）。
 
 ## 待办
 
-- Linux 原生构建已在 WSL Ubuntu 24.04 实测通过（rustup 1.99 + build-essential + libssl-dev + mpv 0.37）：`cargo build --release`、`cargo test` 94/0、`--selftest`（221 首真实库，含 mpv 播放/拖动/倍速/暂停载入/文件监视）全过、`--rendertest` 0 超宽、`--help`/`--show-config` 正常。Windows 交叉编译仍受 `openssl-sys` 缺交叉 OpenSSL 头/库限制，改用 WSL 原生构建验证。
-- Termux 真机待验证：可先试 `pkg install rust openssl mpv ffmpeg` 后 `cargo build --release`（未实机验证）；Android 交叉目标已装但同样未解决 OpenSSL 工具链问题。
+- Linux 原生构建已在 WSL Ubuntu 24.04 实测通过（rustup 1.99 + build-essential + mpv 0.37；现已不再需要 libssl-dev）：`cargo build --release`、`cargo test` 94/0、`--selftest`（221 首真实库，含 mpv 播放/拖动/倍速/暂停载入/文件监视）全过、`--rendertest` 0 超宽、`--help`/`--show-config` 正常。验证方式：在 WSL 里卸掉 `libssl-dev` 后 `cargo clean && cargo build --release` 通过，`remote_e2e` / `remote_play_e2e`（含 `/media` Range 与 mpv 播放/seek/暂停/恢复）也通过。
+- Termux 真机待验证：可先试 `pkg install rust clang mpv ffmpeg` 后 `cargo build --release`（未实机验证；依赖树里已无 openssl 头文件，只需 C 编译器编 ring 的汇编/少量 C）。Android 交叉编译（`cargo check --target aarch64-linux-android`）仍缺 NDK 工具链。
 - 断言对照表里标注 ⬜/🟡 的剩余自动化（`rust/tests/PARITY.md`）。
 - 连续使用观察后，再把 `tp` 命令切换到 Rust 版（Node 版保留一个版本周期）。
 - 远程联调示例：`$env:TP_REMOTE_BASE=...; $env:TP_REMOTE_TOKEN=...; cargo run --example remote_e2e`。

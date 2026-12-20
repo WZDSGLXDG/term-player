@@ -49,16 +49,8 @@ fn main() {
     println!("url: {}", url);
 
     // 1) 直接校验 /media 字节流：Range 206 + audio/mpeg + MP3 帧头
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::NativeTls)
-        .build();
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(Duration::from_secs(15)))
-            .http_status_as_error(false)
-            .build(),
-    );
+    // 复用库里的平台 TLS 配置（Windows native-tls / 非 Windows rustls+ring）
+    let agent = ureq::Agent::new_with_config(tp::remote::agent_config());
     let mut res = agent
         .get(&url)
         .header("range", "bytes=0-2047")

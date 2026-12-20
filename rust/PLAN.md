@@ -146,15 +146,15 @@ rust/
 ## 10. 实现进展（2026-12-20）
 
 - 已建 `rust/` crate（lib `tp` + bin `tp`），模块：app / backend / config / eq / format / library / lyrics / paths / probe / remote / render / selftest / state / toolsearch / ui。
-- 实际选型与上表的差异：参数手写解析（保帮助/报错一致）、ANSI 渲染沿用 Node 算法（未用 ratatui）、`ureq` 用 native-tls（rustls 的 aws-lc 需 C 编译器）、文件监视用轮询（未用 notify）。详见 `rust/README.md`。
+- 实际选型与上表的差异：参数手写解析（保帮助/报错一致）、ANSI 渲染沿用 Node 算法（未用 ratatui）、`ureq` 按平台选 TLS 后端：Windows native-tls（schannel），非 Windows rustls + ring（不依赖 OpenSSL 头文件）、文件监视用轮询（未用 notify）。详见 `rust/README.md`。
 - 验证：`cargo test` 94/0（60 lib + 17 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 1 golden 27 帧）；`cargo clippy --all-targets` 0 警告；`cargo fmt` 通过；`--rendertest` 28 组（120/100/80/76/70/60/40 × 30/24/20/18）0 超宽；`--selftest` 全过（6.82 s）；`--help`、`--show-config` 与 Node 逐字节一致；Node 测试仍 431/0。
 - 2026-12-20 补测：远程 HTTPS 实联（`examples/remote_e2e.rs`）初跑暴露 ureq 3 默认 Rustls 未开特性会 panic，已改为显式 NativeTls 并加回归单测；真实 share-music 扫描 221 首约 190–230 ms，歌词抽样命中，新增 `tests/remote_http.rs` 本地 HTTP stub 覆盖 /api/list 递归、401、/api/lyrics 200/404/500。
 - 测试：`rust/tests/golden/` 27 帧 golden（`tests/golden_frames.rs`）与 Node 逐行全等；`rust/tests/app_behaviour.rs` 17 项行为集成（第 6 轮补：`App.load_stub` 测试桩接住 `play_song` 的载入线程，慢 40ms/快 5ms 两个并发载入，旧载入晚到不改 playing/后端 file/loading、不报错，`follow=false` 不移动光标；第 5 轮补：按键行为、播放模式表/循环/next_index 方向、`]`/`[` 多级分类与空父分类；第 3 轮补：刷新后光标跟歌/不误停远程歌、切库后分类树与「♪ 远程库」标题、歌词索引延迟建/增量复用与删除/空结果负缓存、洗牌 40 次合法性与提示条）；断言对照表 `rust/tests/PARITY.md`（33 块，标出 🟡/⬜ 待补）。
 - 实测：Windows Terminal + pwsh 7 真实 TUI 交互、退出恢复正常；PowerShell 5.1 不再要求。
-- Linux（WSL Ubuntu 24.04，2026-12-20）：原生 `cargo build --release` 通过（rustup 1.99、build-essential、libssl-dev、mpv 0.37）；`cargo test` 94/0（修掉测试夹具里硬编码的 Windows 路径分隔符，golden 比较前把 `\` 归一为 `/`，`dir` 改 `X:/m`）；`--selftest` 在真实曲库（221 首、209 个歌词索引）全过，约 8.5–8.8 s；`--rendertest` 0 超宽；`--help`/`--show-config` 正常。测试副本在 WSL `~/tp-rust`。
+- Linux（WSL Ubuntu 24.04，2026-12-20）：原生 `cargo build --release` 通过（rustup 1.99、build-essential、mpv 0.37；TLS 改 rustls+ring 后在 WSL 卸掉 libssl-dev 仍通过）；`cargo test` 94/0（修掉测试夹具里硬编码的 Windows 路径分隔符，golden 比较前把 `\` 归一为 `/`，`dir` 改 `X:/m`）；`--selftest` 在真实曲库（221 首、209 个歌词索引）全过，约 8.5–8.8 s；`--rendertest` 0 超宽；`--help`/`--show-config` 正常。测试副本在 WSL `~/tp-rust`。
 - 性能（`rust/scripts/bench.ps1`，219 首，5 次中位）：`--help` Node 61.8 ms / Rust 30.1 ms；`--rendertest 100x30` 136.1 / 75.3 ms；峰值 RSS Node ~72 MB / Rust ~11 MB。
 - Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。
 - 远程播放实测（2026-12-20，`examples/remote_play_e2e.rs`）：对真实 share-music 直接校验 `/media` 字节流（Range 206、`audio/mpeg`、ID3 头、2048 字节）并驱动真实 mpv 播放转码流：载入 187–208 ms，播放 2.5 s 位置 2.50 s、时长 183.5 s，seek 30 s→31.2 s，暂停 0.8 s 漂移 0.000 s，恢复 32.01 s；结论 OK。WSL Ubuntu 24.04 + mpv 0.37 下同样跑通（扫描 467 ms、载入 267 ms、seek/暂停/恢复均 OK）。PARITY 中 `/media` 字节流已由该示例覆盖。
 - 试用与打包：仓库根 `install-tp-rs.cmd` 写 `%USERPROFILE%\.local\bin\tp-rs.cmd` 指向 `rust\target\release\tp.exe`（`tp` 仍是 Node 版）；`rust\scripts\pack-release.ps1` 产出 `dist\term-player-rs-<日期>[-nodocs].zip`（`-NoDocs` 仅 exe+README/LICENSE，`-Build` 先 cargo build）。
 - `--rendertest` 真实曲库（221 首）Node/Rust 逐尺寸对照：输出行数与总宽一致、0 超宽；差异仅进度条脉冲（时间相关）与未缓存行时长（Node 只同步 `await` lookahead、其余靠后台 kickMeta 竞态常显 `--:--`；Rust 同步泵干队列显示真实时长）。诊断命令不作逐字节对齐，交互渲染由 golden 27 帧保证；已在 `README.md`/`PARITY.md` 记录为有意差异。
-- 待办：Termux 真机（Android 交叉目标已装，但 Linux 交叉 `cargo check` 因 native-tls 的 openssl-sys 缺交叉 OpenSSL 头而失败；Linux 已改用 WSL 原生构建验证；Termux 机上原生 `pkg install rust openssl` 待实机验证）；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
+- 待办：Termux 真机（TLS 已改 rustls+ring 去掉 OpenSSL 开发包依赖，Linux 在 WSL 卸掉 libssl-dev 后原生构建、测试、远程 HTTPS/播放 e2e 通过；Android 交叉仍需 NDK；Termux 机上原生 `pkg install rust clang mpv ffmpeg` 待实机验证）；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
