@@ -53,6 +53,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 - `--show-config`、`--help` 与 Node 版逐字节一致。
 - Node 原测试仍 431/0 通过。
 - 真实 TUI 已在 Windows Terminal + pwsh 7 中实测（键盘操作、列表/歌词视图、退出恢复）。PowerShell 5.1 不再作为支持目标（其控制台不解析 alt-screen 序列）。
+- 终端边界自动化（`rust/scripts/test-terminal.py`，pywinpty ConPTY，临时 `TP_CONFIG_DIR`，不碰真实配置）：非 TTY 启动打印提示并 rc=1、无 alt-screen；TUI 内 Ctrl+C 约 370–397 ms 退出 0 并恢复终端（离备用屏、显示光标、无 panic）；运行中 140x40→100x30 缩放约 0.8 s 内整帧重绘（最大引用行 30、页脚仍在），随后 `q` 退出 0。3/3 连续 4 次稳定通过。
 
 ## 性能对比（2026-12-20，`D:\glx\Music` 219 首，`rust/scripts/bench.ps1`）
 

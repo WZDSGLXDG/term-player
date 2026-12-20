@@ -103,7 +103,7 @@ rust/
 
 ### M4 硬化、打包与切换（2–3 天）
 
-- 终端边界：窗口缩放、Ctrl+C、异常退出恢复终端（panic hook）、非 TTY 行为、PowerShell 5.1/Windows Terminal 实测。
+- 终端边界：窗口缩放、Ctrl+C、异常退出恢复终端（panic hook）、非 TTY 行为、PowerShell 5.1/Windows Terminal 实测。自动化：`rust/scripts/test-terminal.py`（pywinpty ConPTY：非 TTY / Ctrl+C / resize 三项，3/3 通过）。
 - 性能对比：冷启动到首帧、常驻内存、CPU；目标首帧 < 100 ms（Node 实测约 140 ms）、RSS < 20 MB（Node 约 70 MB）。
 - 打包：`cargo build --release` 单 exe；`tp.cmd` 保留作回退；更新 README 与交接文档。
 - 验收：连续使用 3 天无回归 → 切换 `tp` 到 Rust；Node 版保留一个版本周期。
