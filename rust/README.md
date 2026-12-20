@@ -61,6 +61,7 @@ RSS 是轮询采样到的 `PeakWorkingSet64`，属于近似值。结果符合 PL
 
 ## 待办
 
-- Termux/Linux 构建（交叉编译目标未装，`static.rust-lang.org` 受限；需手机上 cargo 或可用镜像）。
+- Termux/Linux 构建：交叉编译目标已从 rsproxy 镜像装上（`x86_64-unknown-linux-gnu`、`aarch64-linux-android`），但 `cargo check --target x86_64-unknown-linux-gnu` 卡在 `openssl-sys`（native-tls 在 Linux 走 OpenSSL，本机没有交叉 OpenSSL 头/库）。Termux 机上原生构建可先试 `pkg install rust openssl` 后 `cargo build --release`（未实机验证）；Linux 交叉需要 OpenSSL 工具链或换纯 Rust TLS 后端。
 - 断言对照表里标注 ⬜/🟡 的剩余自动化（`rust/tests/PARITY.md`）。
 - 连续使用观察后，再把 `tp` 命令切换到 Rust 版（Node 版保留一个版本周期）。
+- 远程联调示例：`$env:TP_REMOTE_BASE=...; $env:TP_REMOTE_TOKEN=...; cargo run --example remote_e2e`。

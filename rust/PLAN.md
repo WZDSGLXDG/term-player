@@ -153,4 +153,4 @@ rust/
 - 实测：Windows Terminal + pwsh 7 真实 TUI 交互、退出恢复正常；PowerShell 5.1 不再要求。
 - 性能（`rust/scripts/bench.ps1`，219 首，5 次中位）：`--help` Node 61.8 ms / Rust 30.1 ms；`--rendertest 100x30` 136.1 / 75.3 ms；峰值 RSS Node ~72 MB / Rust ~11 MB。
 - Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。
-- 待办：Termux/Linux 构建（交叉目标未装）；补齐 PARITY 中 ⬜/🟡 项；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
+- 待办：Termux/Linux 构建（交叉目标已从 rsproxy 镜像装上 `x86_64-unknown-linux-gnu` / `aarch64-linux-android`，但 Linux 交叉 `cargo check` 因 native-tls 的 openssl-sys 缺交叉 OpenSSL 头而失败；Termux 机上原生 `pkg install rust openssl` 待实机验证）；补齐 PARITY 中 🟡 项与并发后端桩；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
