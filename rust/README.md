@@ -49,6 +49,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 - 单元测试里列表/歌词视图宽度循环覆盖 120/100/84/80/76/70/60/40/20 × 30/24/20/18/10。
 - `tp.exe "$env:TEMP\tp-rs-music" --selftest`：扫描 / 歌词命中 / 播放 / seek / 暂停 / 倍速 / 暂停载入 / 文件监视全部 OK（约 6.8 s）。
 - 27 个 golden 帧与 Node 版逐行全等（渲染去 ANSI 后比对，含 list/lyrics/搜索/EQ 面板/远程/窄屏）。
+- 真实曲库 `--rendertest`：Node 与 Rust 输出行数/宽度一致、0 超宽；差异只在进度条脉冲位置（按时间闪烁）与未缓存行的时长——Node 只 `await` lookahead 的几首，其余靠后台 kickMeta 竞态补齐，常显示 `--:--`，Rust 同步探测把可见行全补齐（真实时长）。诊断输出不作逐字节对齐，交互渲染对齐由 27 帧 golden 保证。
 - `--show-config`、`--help` 与 Node 版逐字节一致。
 - Node 原测试仍 431/0 通过。
 - 真实 TUI 已在 Windows Terminal + pwsh 7 中实测（键盘操作、列表/歌词视图、退出恢复）。PowerShell 5.1 不再作为支持目标（其控制台不解析 alt-screen 序列）。

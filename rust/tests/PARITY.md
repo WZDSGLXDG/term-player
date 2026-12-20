@@ -52,6 +52,7 @@ Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app
 ## 其他验证
 
 - 与 Node 对照：`rust/tests/golden_frames.rs` 27 帧逐行相等（去 ANSI）；`--help`、`--show-config` 逐字节相同。
+- 真实曲库 `--rendertest`（`D:\glx\Music` 221 首，TP_COLS×TP_ROWS 7 组：100×30、120×30、80×24、76×30、60×22、40×20、200×30）：去 ANSI 后两端长度全等、0 超宽；差异只有两类：① 进度条脉冲字符（按时间闪烁，非确定性）；② 未缓存行的时长——Node `rendertest` 只与 lookahead 同步 `await`，其余靠后台 kickMeta 异步补齐，实测常为 `--:--`；Rust 同步探测把可见行全补齐显示真实时长。属诊断命令的有意差异，不予逐字节对齐。
 - `--rendertest`：120/100/80/76/70/60/40 × 30/24/20/18 共 28 组，0 超宽。
 - `--selftest`：6.82 s，本地 mpv 播放 1.5 s、seek、暂停 0.8 s 漂移 0、恢复、2x 倍速、暂停载入、文件监视全 OK。
 - 远程 HTTPS 实测（`examples/remote_e2e.rs`，真实 `https://star.tail055963.ts.net:8443`）：扫描 221 首 187–226 ms；抽样 12 首取歌词 1 首命中（其余 404 无歌词）。回归测试 `remote.rs::http_client_uses_native_tls_provider` 守住 ureq 3 必须显式选 NativeTls（默认 Rustls 在未开该特性时会 panic）。

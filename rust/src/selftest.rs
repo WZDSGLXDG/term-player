@@ -32,7 +32,9 @@ pub fn rendertest(app: &mut App) {
 
     app.rescan(false);
     // Node 版 rescan 会 kickMeta，异步队列在 await 元数据期间把可见行的缓存元数据都补上；
-    // 这里 probe 是同步的，所以显式把队列泵干，保持输出一致。
+    // 这里 probe 是同步的，所以显式把队列泵干（Node 侧这段是竞态：等 lookahead 的 await
+    // 期间后台 kickMeta 能补多少算多少，真实曲库上未缓存行常显示 --:--）。
+    // 诊断命令不影响交互行为；逐行相等由 golden 27 帧保证。
     while !app.meta_queue.is_empty() {
         app.pump_meta();
     }
