@@ -154,4 +154,5 @@ rust/
 - Linux（WSL Ubuntu 24.04，2026-12-20）：原生 `cargo build --release` 通过（rustup 1.99、build-essential、libssl-dev、mpv 0.37）；`cargo test` 94/0（修掉测试夹具里硬编码的 Windows 路径分隔符，golden 比较前把 `\` 归一为 `/`，`dir` 改 `X:/m`）；`--selftest` 在真实曲库（221 首、209 个歌词索引）全过，约 8.5–8.8 s；`--rendertest` 0 超宽；`--help`/`--show-config` 正常。测试副本在 WSL `~/tp-rust`。
 - 性能（`rust/scripts/bench.ps1`，219 首，5 次中位）：`--help` Node 61.8 ms / Rust 30.1 ms；`--rendertest 100x30` 136.1 / 75.3 ms；峰值 RSS Node ~72 MB / Rust ~11 MB。
 - Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。
-- 待办：Termux 真机（Android 交叉目标已装，但 Linux 交叉 `cargo check` 因 native-tls 的 openssl-sys 缺交叉 OpenSSL 头而失败；Linux 已改用 WSL 原生构建验证；Termux 机上原生 `pkg install rust openssl` 待实机验证）；PARITY 中仅余 `/media` 字节流未直接校验（mpv 侧集成）；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
+- 远程播放实测（2026-12-20，`examples/remote_play_e2e.rs`）：对真实 share-music 直接校验 `/media` 字节流（Range 206、`audio/mpeg`、ID3 头、2048 字节）并驱动真实 mpv 播放转码流：载入 187–208 ms，播放 2.5 s 位置 2.50 s、时长 183.5 s，seek 30 s→31.2 s，暂停 0.8 s 漂移 0.000 s，恢复 32.01 s；结论 OK。WSL Ubuntu 24.04 + mpv 0.37 下同样跑通（扫描 467 ms、载入 267 ms、seek/暂停/恢复均 OK）。PARITY 中 `/media` 字节流已由该示例覆盖。
+- 待办：Termux 真机（Android 交叉目标已装，但 Linux 交叉 `cargo check` 因 native-tls 的 openssl-sys 缺交叉 OpenSSL 头而失败；Linux 已改用 WSL 原生构建验证；Termux 机上原生 `pkg install rust openssl` 待实机验证）；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。

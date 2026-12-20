@@ -46,7 +46,7 @@ Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app
 ## 还需补齐的自动化（对应上表 ⬜/🟡 重点）
 
 1. 第 5 轮已把 分类树 / 列表分组 / 歌词高亮 / 按键行为 / 分类切换 / 播放模式 从 🟡 补上专门断言（`render.rs` 新增 3 个测试、`app_behaviour.rs` 新增 3 个测试），还剩下面两项。
-2. 远程库：`tests/remote_http.rs` 已用本地 HTTP stub 覆盖 `/api/list` 递归、坏 token 401、`/api/lyrics` 200/404/500；`tests/remote_app.rs` 覆盖 App 层的懒加载、切库、远程歌词缓存与 404 提示（顺带修了 HTTP stub 在 Windows 上 accept 后继承非阻塞模式的竞态）；另外 `examples/remote_e2e.rs` 对真实 share-music 跑通（221 首，约 190–230 ms，歌词能取到）。`/media` 字节流由 mpv 拉取，目前没有 Rust 侧直接校验。
+2. 远程库：`tests/remote_http.rs` 已用本地 HTTP stub 覆盖 `/api/list` 递归、坏 token 401、`/api/lyrics` 200/404/500；`tests/remote_app.rs` 覆盖 App 层的懒加载、切库、远程歌词缓存与 404 提示（顺带修了 HTTP stub 在 Windows 上 accept 后继承非阻塞模式的竞态）；`examples/remote_e2e.rs` 对真实 share-music 跑通（221 首，约 190–230 ms，歌词能取到）；`examples/remote_play_e2e.rs` 直接校验 `/media` 字节流（Range 206 + `audio/mpeg` + ID3/MP3 帧头）并驱动真实 mpv 播放远程转码流（载入、seek、暂停、恢复）。
 3. 切歌并发已有慢/快桩（`App.load_stub` 只替换 `load` 调用，生产为 None 走真实 mpv），`stale_load_result_is_ignored` 继续覆盖守卫本身；Node 侧 `setBackend` 整体换桩能力暂未复制，如后续需要再抽象后端 trait。
 
 ## 其他验证
@@ -55,5 +55,6 @@ Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app
 - `--rendertest`：120/100/80/76/70/60/40 × 30/24/20/18 共 28 组，0 超宽。
 - `--selftest`：6.82 s，本地 mpv 播放 1.5 s、seek、暂停 0.8 s 漂移 0、恢复、2x 倍速、暂停载入、文件监视全 OK。
 - 远程 HTTPS 实测（`examples/remote_e2e.rs`，真实 `https://star.tail055963.ts.net:8443`）：扫描 221 首 187–226 ms；抽样 12 首取歌词 1 首命中（其余 404 无歌词）。回归测试 `remote.rs::http_client_uses_native_tls_provider` 守住 ureq 3 必须显式选 NativeTls（默认 Rustls 在未开该特性时会 panic）。
+- 远程播放实测（`examples/remote_play_e2e.rs`，`TP_AO=null` 静音）：扫描 221 首 183–191 ms；`/media?...&mp3=1&br=96` Range 请求返回 206、`audio/mpeg`、`Content-Range: bytes 0-2047/2208940`、前 2048 字节带 ID3 头；mpv 载入同一 URL 187–208 ms，播放 2.5 s 后 state=playing、pos≈2.50 s、dur≈183.5 s，seek 到 30 s 后 pos≈31.2 s，暂停 0.8 s 漂移 0.000 s，恢复后继续推进（32.01 s）。
 - Node `test/run-tests.js` 仍 431 通过 / 0 失败（Node 版未改动）。
 - `tests/remote_app.rs` 连续重跑 15 次稳定通过（0 失败）；`tests/remote_http.rs` 连续 15 次通过。

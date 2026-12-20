@@ -67,3 +67,4 @@ RSS 是轮询采样到的 `PeakWorkingSet64`，属于近似值。结果符合 PL
 - 断言对照表里标注 ⬜/🟡 的剩余自动化（`rust/tests/PARITY.md`）。
 - 连续使用观察后，再把 `tp` 命令切换到 Rust 版（Node 版保留一个版本周期）。
 - 远程联调示例：`$env:TP_REMOTE_BASE=...; $env:TP_REMOTE_TOKEN=...; cargo run --example remote_e2e`。
+- 远程播放联调示例：`$env:TP_REMOTE_BASE=...; $env:TP_REMOTE_TOKEN=...; $env:TP_AO='null'; cargo run --example remote_play_e2e`（直接校验 `/media` Range/内容类型/ID3 并驱动 mpv 播放/seek/暂停/恢复；`TP_REMOTE_SONG` 可按歌名挑歌，`TP_REMOTE_BITRATE` 默认 96）。
