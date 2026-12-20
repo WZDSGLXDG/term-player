@@ -661,3 +661,208 @@ fn shuffle_stays_valid_over_many_picks_and_help_reflects_mode() {
         .iter()
         .any(|(k, d)| k == "m" && d == "单曲"));
 }
+
+#[test]
+fn key_actions_toggle_seek_speed_and_views_like_node() {
+    let mut app = app_with("keys", vec![song("/m/a.mp3", ""), song("/m/b.mp3", "")]);
+    with_backend(&mut app, 80.0, 200.0);
+    app.backend
+        .as_ref()
+        .unwrap()
+        .debug_set("/m/a.mp3", 100.0, "paused", 10.0);
+
+    // 空格：暂停 ↔ 播放（后端已载入文件时走 toggle，而不是 start_song）
+    send(&mut app, " ");
+    assert_eq!(app.backend.as_ref().unwrap().state(), "playing");
+    send(&mut app, " ");
+    assert_eq!(app.backend.as_ref().unwrap().state(), "paused");
+
+    // ← → 各 5 秒
+    send(&mut app, "\x1b[C");
+    let pos = app.backend.as_ref().unwrap().position();
+    assert!((pos - 15.0).abs() < 0.01, "右箭头应快进 5s: pos={}", pos);
+    assert!(
+        app.state.message.contains("快进 5s"),
+        "消息: {:?}",
+        app.state.message
+    );
+    send(&mut app, "\x1b[D");
+    let pos = app.backend.as_ref().unwrap().position();
+    assert!((pos - 10.0).abs() < 0.01, "左箭头应快退 5s: pos={}", pos);
+    assert!(app.state.message.contains("快退 5s"));
+
+    // + / - 音量（100 以下每次 5）
+    send(&mut app, "+");
+    assert_eq!(app.backend.as_ref().unwrap().volume(), 85.0);
+    send(&mut app, "-");
+    assert_eq!(app.backend.as_ref().unwrap().volume(), 80.0);
+
+    // j/k 移动、G/g 首尾、k 在 0 不越界
+    send(&mut app, "j");
+    assert_eq!(app.state.sel, 1);
+    send(&mut app, "k");
+    assert_eq!(app.state.sel, 0);
+    send(&mut app, "G");
+    assert_eq!(app.state.sel, 1);
+    send(&mut app, "g");
+    assert_eq!(app.state.sel, 0);
+    send(&mut app, "k");
+    assert_eq!(app.state.sel, 0, "k 在 0 不越界");
+
+    // l 切换视图
+    let before = app.state.view_mode.clone();
+    send(&mut app, "l");
+    assert_ne!(app.state.view_mode, before);
+    send(&mut app, "l");
+    assert_eq!(app.state.view_mode, before);
+
+    // > / . 加速，< / , 减速
+    send(&mut app, ".");
+    assert!((app.backend.as_ref().unwrap().speed() - 1.25).abs() < 1e-9);
+    assert!(
+        app.state.message.contains("倍速 1.25x"),
+        "消息: {:?}",
+        app.state.message
+    );
+    send(&mut app, ",");
+    assert!((app.backend.as_ref().unwrap().speed() - 1.0).abs() < 1e-9);
+    assert!(
+        app.state.message.contains("恢复正常速度"),
+        "消息: {:?}",
+        app.state.message
+    );
+}
+
+#[test]
+fn play_modes_table_wrap_and_next_index_directions_like_node() {
+    let ids: Vec<&str> = app::PLAY_MODES.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids.join(">"), "all>one>shuffle");
+    assert!(!ids.contains(&"seq"));
+    assert_eq!(App::next_play_mode_id("all", 1), "one");
+    assert_eq!(App::next_play_mode_id("one", 1), "shuffle");
+    assert_eq!(App::next_play_mode_id("shuffle", 1), "all");
+    assert_eq!(App::next_play_mode_id("all", -1), "shuffle");
+    assert_eq!(App::next_play_mode_id("one", 1), "shuffle");
+    assert_eq!(App::next_play_mode_id("one", -1), "all");
+    assert_eq!(App::next_play_mode_id("shuffle", -1), "one");
+
+    let songs: Vec<Song> = (0..5).map(|i| song(&format!("/m/{}.mp3", i), "")).collect();
+    let mut app = app_with("modes2", songs);
+    app.state.sel = 4;
+    app.state.playing = Some(app.state.view[4].clone());
+
+    app.state.play_mode = "all".into();
+    assert_eq!(app.next_index(1, false), 0);
+    assert_eq!(app.next_index(1, true), 0);
+    assert_eq!(app.next_index(-1, false), 3);
+    assert_eq!(app.next_index(-1, true), 3);
+
+    app.state.play_mode = "one".into();
+    assert_eq!(app.next_index(1, true), 4, "单曲播完仍返回当前");
+    assert_eq!(app.next_index(1, false), 0, "手动下一首走 all 逻辑: 4+1→0");
+
+    app.state.play_mode = "shuffle".into();
+    app.state.shuffle_deck.clear();
+    let mut picks = Vec::new();
+    for _ in 0..40 {
+        let p = app.next_index(1, false);
+        assert!((0..5).contains(&p), "随机结果应合法: {}", p);
+        picks.push(p);
+    }
+    let distinct: std::collections::HashSet<i32> = picks.iter().copied().collect();
+    assert!(distinct.len() >= 3, "随机确实会换歌: {:?}", picks);
+
+    let deck = app.refill_shuffle_deck(2);
+    assert_eq!(deck.len(), 5);
+    assert_eq!(deck.last().copied(), Some(2), "当前索引压在牌堆最底");
+    let mut sorted = deck.clone();
+    sorted.sort();
+    assert_eq!(sorted, vec![0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn dir_filter_keys_multi_level_order_and_empty_parent_like_node() {
+    let sleep = dir_parts(&["中V", "眠"]);
+    let big = dir_parts(&["大分类"]);
+    let small = dir_parts(&["大分类", "小分类"]);
+    let songs = vec![
+        song("/m/root.mp3", ""),
+        song("/m/日V/一.mp3", "日V"),
+        song("/m/中V/直属.mp3", "中V"),
+        song("/m/中V/眠/d.mp3", &sleep),
+        song("/m/中V/眠/e.mp3", &sleep),
+        song("/m/大分类/f.mp3", &big),
+        song("/m/大分类/小分类/g.mp3", &small),
+    ];
+    let mut app = app_with("dirs2", songs);
+    let names: Vec<String> = app.state.dirs.iter().map(|d| d.name.clone()).collect();
+    // 父分类在子分类前、根桶最前
+    let pos = |n: &str| names.iter().position(|x| x == n).unwrap();
+    assert_eq!(names[0], "(根目录)");
+    assert!(pos(&big) < pos(&small), "父分类在子分类前: {:?}", names);
+    assert!(pos("中V") < pos(&sleep), "父分类在子分类前: {:?}", names);
+    // 直属计数：父只数自己的歌
+    let cnt = |n: &str| {
+        app.state
+            .dirs
+            .iter()
+            .find(|d| d.name == n)
+            .map(|d| d.count)
+            .unwrap_or(0)
+    };
+    assert_eq!(cnt(&big), 1);
+    assert_eq!(cnt(&small), 1);
+    assert_eq!(cnt("中V"), 1);
+    assert_eq!(cnt(&sleep), 2);
+
+    // ] 从「全部」进第一个分类，[ 退回「全部」
+    send(&mut app, "]");
+    assert_eq!(app.state.dir_filter.as_deref(), Some("(根目录)"));
+    assert_eq!(app.state.view.len(), 1);
+    send(&mut app, "[");
+    assert_eq!(app.state.dir_filter, None);
+    assert_eq!(app.state.view.len(), 7);
+
+    // 选「中V」只有直属 1 首，选「眠」2 首，全部 7 首
+    app.state.dir_filter = Some("中V".into());
+    app.apply_filter();
+    assert_eq!(app.state.view.len(), 1);
+    app.state.dir_filter = Some(sleep.clone());
+    app.apply_filter();
+    assert_eq!(app.state.view.len(), 2);
+    app.state.dir_filter = None;
+    app.apply_filter();
+    assert_eq!(app.state.view.len(), 7);
+    // 选曲顺序与分组顺序一致（ICU zh 排序：大 < 日 < 中；根桶最前）
+    let bases: Vec<&str> = app.state.view.iter().map(|s| s.base.as_str()).collect();
+    assert_eq!(
+        bases,
+        vec!["root", "f", "g", "一", "直属", "d", "e"],
+        "选曲顺序与分组顺序一致: {:?}",
+        bases
+    );
+
+    // 歌全挪进子分类后父仍在且计数为 0，选空父就是 0 首
+    let moved: Vec<Song> = app
+        .state
+        .songs
+        .iter()
+        .filter(|s| s.rel_dir != big)
+        .cloned()
+        .collect();
+    let mut app2 = app_with("dirs3", moved);
+    let names2: Vec<String> = app2.state.dirs.iter().map(|d| d.name.clone()).collect();
+    assert!(names2.iter().any(|n| n == &big), "空父分类仍在树里");
+    let big_cnt = app2
+        .state
+        .dirs
+        .iter()
+        .find(|d| d.name == big)
+        .map(|d| d.count)
+        .unwrap_or(99);
+    assert_eq!(big_cnt, 0, "没有直属歌的父分类 count=0");
+    app2.state.dir_filter = Some(big.clone());
+    app2.apply_filter();
+    assert_eq!(app2.state.view.len(), 0, "选空父分类应为 0 首");
+    assert!(app2.state.dir_filter.is_some(), "空父分类仍可选");
+}

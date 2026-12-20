@@ -2302,4 +2302,375 @@ mod tests {
             .collect();
         assert_eq!(bar.chars().count(), 46, "{:?}", p);
     }
+
+    #[test]
+    fn lyrics_highlight_only_current_line_like_node() {
+        let mut st = base_state();
+        st.view_mode = "lyrics".into();
+        st.lrc = Some(Lrc {
+            lines: vec![
+                LrcLine {
+                    t: 1.0,
+                    text: "第一句歌词".into(),
+                },
+                LrcLine {
+                    t: 5.5,
+                    text: "第二句歌词".into(),
+                },
+                LrcLine {
+                    t: 9.0,
+                    text: "第三句歌词".into(),
+                },
+            ],
+            ..Default::default()
+        });
+        let backend = MpvBackend::detached();
+        backend.debug_set("X:/m/中V/眠/a.flac", 100.0, "paused", 6.0);
+        let opts = Opts::default();
+        let f = render_lines(&st, Some(&backend), &opts, 80, 24, 0);
+        let line_of = |t: &str| {
+            f.lines
+                .iter()
+                .find(|l| plain(l).contains(t))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let cur = line_of("第二句歌词");
+        let prev = line_of("第一句歌词");
+        let next = line_of("第三句歌词");
+        assert!(
+            cur.contains("\x1b[38;5;195m"),
+            "当前句应高亮 195: {:?}",
+            plain(&cur)
+        );
+        assert!(!cur.contains("\x1b[38;5;241m"), "当前句不是灰色: {:?}", cur);
+        assert!(!cur.contains("\x1b[38;5;250m"), "当前句不是 250: {:?}", cur);
+        assert!(
+            prev.contains("\x1b[38;5;241m") && !prev.contains("\x1b[38;5;195m"),
+            "前句应为灰色 241: {:?}",
+            prev
+        );
+        assert!(
+            next.contains("\x1b[38;5;241m") && !next.contains("\x1b[38;5;250m"),
+            "后句应为 241 而非更暗的 250: {:?}",
+            next
+        );
+        assert!(
+            f.lines.iter().all(|l| !l.contains("\x1b[38;5;226m")),
+            "整帧不应出现 226"
+        );
+    }
+
+    #[test]
+    fn list_groups_songs_by_folder_like_node() {
+        use crate::library::rebuild_dirs;
+        let mk = |base: &str, rel: &str, dur: f64| -> Song {
+            let path = if rel.is_empty() {
+                format!("X:/demo/{}", base)
+            } else {
+                format!("X:/demo/{}/{}", rel, base)
+            };
+            let mut s = song(&path, rel, base);
+            if let Some(m) = s.meta.as_mut() {
+                m.duration = dur;
+                m.artist = String::new();
+                m.album = String::new();
+            }
+            s
+        };
+        let songs = vec![
+            mk("根目录的歌", "", 200.0),
+            mk("日V一", "日V", 210.0),
+            mk("日V二", "日V", 220.0),
+            mk("中V一", "中V", 230.0),
+            mk("中V二", "中V", 240.0),
+            mk("眠一", "中V\\眠", 250.0),
+            mk("眠二", "中V\\眠", 260.0),
+            mk("眠三", "中V\\眠", 270.0),
+        ];
+        let (dirs, filter) = rebuild_dirs(&songs, None);
+        let mut st = base_state();
+        st.songs = songs.clone();
+        st.local_songs = songs.clone();
+        st.view = songs;
+        st.dirs = dirs;
+        st.dir_filter = filter;
+        st.view_mode = "list".into();
+        st.sel = 0;
+        st.playing = Some(st.view[0].clone());
+        st.lrc = None;
+        let opts = Opts::default();
+        // 三列布局里歌曲在中栏：按分隔线切出中栏单元格再断言；
+        // 表头是整行（不切栏），在整行纯文本里找
+        let render_cells = |st: &State| -> (Vec<String>, Vec<String>) {
+            let f = render_lines(st, None, &opts, 80, 30, 0);
+            let full: Vec<String> = f.lines.iter().map(|l| plain(l)).collect();
+            let mid: Vec<String> = full
+                .iter()
+                .map(|l| l.split(" │ ").nth(1).unwrap_or("").to_string())
+                .collect();
+            (full, mid)
+        };
+        let (full, mid) = render_cells(&st);
+        let head = full
+            .iter()
+            .position(|c| c.contains("全部 · 8 首"))
+            .expect("列表表头");
+        assert!(head > 0, "表头在第 1 行下面");
+        let after: Vec<String> = mid[head + 1..].to_vec();
+        let idx = |t: &str| after.iter().position(|c| c.contains(t));
+        let row = |t: &str| {
+            after
+                .iter()
+                .find(|c| c.contains(t))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert!(
+            idx("(根目录)").unwrap() < idx("日V").unwrap(),
+            "根目录组排最前"
+        );
+        assert!(idx("日V").unwrap() < idx("中V").unwrap(), "组头按树序");
+        assert!(
+            row("日V").contains("├─") && row("中V").contains("└─"),
+            "组头之间画 ├─/└─: 日V={:?} 中V={:?}",
+            row("日V"),
+            row("中V")
+        );
+        assert!(idx("眠").unwrap() > idx("中V").unwrap(), "子组在父组后面");
+        assert!(
+            row("眠").contains("└─") && !row("眠").contains("中V"),
+            "子组头只写自己名字: {:?}",
+            row("眠")
+        );
+        let lead = |c: &str| c.chars().take_while(|ch| *ch == ' ').count();
+        assert_eq!(
+            lead(&row("眠一")),
+            lead(&row("日V一")) + 2,
+            "子组的歌多缩两格"
+        );
+        assert!(after.iter().any(|c| c.contains("中V一")), "歌挂在组头下面");
+        let dur_col = |c: &str| -> Option<usize> {
+            let b = c.as_bytes();
+            let mut last = None;
+            for i in 0..b.len().saturating_sub(4) {
+                if b[i].is_ascii_digit()
+                    && b[i + 1].is_ascii_digit()
+                    && b[i + 2] == b':'
+                    && b[i + 3].is_ascii_digit()
+                    && b[i + 4].is_ascii_digit()
+                {
+                    last = Some(i);
+                }
+            }
+            last.map(|i| ui::width(&c[..i]))
+        };
+        let song_rows: Vec<&String> = after.iter().filter(|c| dur_col(c).is_some()).collect();
+        assert!(
+            song_rows.len() >= 6,
+            "取到全部 8 条歌行: {}",
+            song_rows.len()
+        );
+        let cols: Vec<usize> = song_rows.iter().filter_map(|c| dur_col(c)).collect();
+        assert!(
+            cols.windows(2).all(|w| w[0] == w[1]),
+            "缩进不同的组，时长列仍在同一列: {:?}",
+            cols
+        );
+
+        // 只剩一组时不画组头，歌也不额外缩进
+        st.dir_filter = Some("中V\\眠".to_string());
+        st.view = st
+            .songs
+            .iter()
+            .filter(|s| s.rel_dir == "中V\\眠")
+            .cloned()
+            .collect();
+        st.sel = 0;
+        st.playing = Some(st.view[0].clone());
+        let (full1, mid1) = render_cells(&st);
+        let head1 = full1
+            .iter()
+            .position(|c| c.contains("· 3 首"))
+            .expect("单组表头");
+        let one_songs: Vec<&String> = mid1[head1 + 1..]
+            .iter()
+            .filter(|c| dur_col(c).is_some())
+            .collect();
+        assert_eq!(one_songs.len(), 3, "只剩一组时列出 3 首");
+        assert!(
+            one_songs
+                .iter()
+                .all(|c| !c.contains("├─") && !c.contains("└─")),
+            "只剩一组时不画组头"
+        );
+        assert!(
+            one_songs.iter().all(|c| c.starts_with(' ')),
+            "只剩一组时歌仍以单个空格起头"
+        );
+
+        // 序号是整张列表里的第几首：滚动后不能从 1 重新数
+        let many: Vec<Song> = (0..40)
+            .map(|i| mk(&format!("第{}首", i + 1), "", 200.0))
+            .collect();
+        st.songs = many.clone();
+        st.local_songs = many.clone();
+        st.view = many;
+        st.dir_filter = None;
+        st.dirs = rebuild_dirs(&st.songs, None).0;
+        st.sel = 30;
+        st.playing = Some(st.view[30].clone());
+        let (_, mid2) = render_cells(&st);
+        let nums: Vec<usize> = mid2
+            .iter()
+            .filter(|c| dur_col(c).is_some())
+            .filter_map(|c| {
+                let t = c.trim_start();
+                let rest = t.strip_prefix('▶').unwrap_or(t).trim_start();
+                rest.split_whitespace().next()?.parse::<usize>().ok()
+            })
+            .collect();
+        assert!(
+            nums.len() > 3 && nums[0] > 1,
+            "滚到后面序号不从 1 开始: {:?}",
+            nums
+        );
+        assert!(
+            nums.windows(2).all(|w| w[1] == w[0] + 1),
+            "滚动后的序号连续: {:?}",
+            nums
+        );
+        let cur = mid2
+            .iter()
+            .find(|c| c.contains('▶'))
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            cur.contains("31"),
+            "正在播放那首序号 = 它在列表里的位置 31: {:?}",
+            cur
+        );
+    }
+
+    #[test]
+    fn tree_vertical_lyrics_view_and_columns_like_node() {
+        let mut st = base_state();
+        let opts = Opts::default();
+        // 纯竖排：一行一个分类，兄弟不拼行
+        st.view_mode = "list".into();
+        st.dirs = vec![
+            DirCount {
+                name: "纯音乐".into(),
+                count: 11,
+            },
+            DirCount {
+                name: "其他".into(),
+                count: 3,
+            },
+            DirCount {
+                name: "日V".into(),
+                count: 16,
+            },
+        ];
+        st.dir_filter = None;
+        let f = render_lines(&st, None, &opts, 100, 30, 0);
+        let pl: Vec<String> = f.lines.iter().map(|l| plain(l)).collect();
+        // 三列布局里树在左栏：只看左栏单元格，避免把中栏的组头当成树
+        let tree_cell = |l: &str| l.split(" │ ").next().unwrap_or("").to_string();
+        let row_of = |t: &str| {
+            pl.iter()
+                .map(|l| tree_cell(l))
+                .find(|c| c.contains(t))
+                .unwrap_or_default()
+        };
+        let i = |t: &str| {
+            pl.iter()
+                .map(|l| tree_cell(l))
+                .position(|c| c.contains(t))
+                .unwrap_or(usize::MAX)
+        };
+        assert!(
+            !row_of("纯音乐").contains("其他") && !row_of("纯音乐").contains("日V"),
+            "兄弟分类不拼在同一行: {:?}",
+            row_of("纯音乐")
+        );
+        assert_eq!(i("其他"), i("纯音乐") + 1, "兄弟分类依次各占一行");
+        assert!(
+            row_of("纯音乐").contains("├─") && row_of("日V").contains("└─"),
+            "首尾兄弟分别画 ├─ 与 └─"
+        );
+        assert!(
+            !pl.iter()
+                .filter(|l| l.contains("├─") || l.contains("└─"))
+                .any(|l| l.contains("中V\\眠")),
+            "树里不出现父\\子平铺写法"
+        );
+
+        // 歌词视图不画分类树，用第 1 行的分类名代替
+        st.view_mode = "lyrics".into();
+        st.dirs = vec![
+            DirCount {
+                name: "中V".into(),
+                count: 158,
+            },
+            DirCount {
+                name: "中V\\眠".into(),
+                count: 4,
+            },
+        ];
+        st.dir_filter = Some("中V\\眠".into());
+        let f = render_lines(&st, None, &opts, 80, 24, 0);
+        let pl: Vec<String> = f.lines.iter().map(|l| plain(l)).collect();
+        assert!(
+            pl.iter().all(|l| !l.contains("├─") && !l.contains("└─")),
+            "歌词视图不画分类树"
+        );
+        assert!(
+            pl[0].contains("中V\\眠"),
+            "歌词视图第 1 行带出当前分类: {:?}",
+            pl[0]
+        );
+
+        // 宽屏列表视图：树在左栏顶部，右栏歌词从树顶那一行就开始
+        st.view_mode = "list".into();
+        let f = render_lines(&st, None, &opts, 110, 24, 0);
+        let root = f
+            .lines
+            .iter()
+            .position(|l| plain(l).contains("全部 "))
+            .expect("分类树根节点");
+        assert!(root > 0);
+        let rp = plain(&f.lines[root]);
+        assert!(
+            f.lines[root].contains(" │ ") && rp.find("全部").unwrap() < rp.find('│').unwrap(),
+            "树画在左栏顶部: {:?}",
+            rp
+        );
+        assert!(
+            f.lines[root + 1..]
+                .iter()
+                .any(|l| plain(l).contains("└─") && l.contains(" │ ")),
+            "子分类也留在左栏"
+        );
+
+        // 60 列：放不下歌词退成两列——树在左、歌曲在右，只有一条分隔线
+        let f = render_lines(&st, None, &opts, 60, 24, 0);
+        let nroot = f
+            .lines
+            .iter()
+            .position(|l| plain(l).contains("全部 "))
+            .expect("两列分类树根");
+        let nline = plain(&f.lines[nroot]);
+        assert!(
+            nline.contains(" │ ") && nline.find("全部").unwrap() < nline.find('│').unwrap(),
+            "窄屏两列：树在左、歌曲在右: {:?}",
+            nline
+        );
+        assert_eq!(
+            nline.split(" │ ").count(),
+            2,
+            "窄屏不放歌词，只有一条分隔线: {:?}",
+            nline
+        );
+    }
 }
