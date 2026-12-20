@@ -16,6 +16,19 @@ cargo build --release
 开发时 `target/<profile>/tp.exe` 会向上找到含 `player.js` 的仓库根，找不到则用 exe 所在目录。
 环境变量 `TP_CONFIG_DIR` 可指定配置目录（测试用）。
 
+### 先试用，不动 `tp`
+
+仓库根目录的 `install-tp-rs.cmd` 会把 `tp-rs` 命令绑定到 `rust\target\release\tp.exe`（写入 `%USERPROFILE%\.local\bin\tp-rs.cmd`）；`tp` 仍是 Node 版，互不影响。观察一段时间后再决定切换。
+
+### 打包
+
+```powershell
+powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1        # 含截图
+powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  # 仅 exe + README/LICENSE
+```
+
+产物在 `dist\term-player-rs-<日期>[-nodocs].zip`；加 `-Build` 会先跑 `cargo build --release --locked`，否则要求 `tp.exe` 已构建。
+
 ## 已实现（2026-12-20）
 
 - 参数解析与 `--help` / `--show-config` / `--set-dir` / `--set-remote` 等：与 Node 版输出一致（已比对）。

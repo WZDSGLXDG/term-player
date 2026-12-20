@@ -558,12 +558,18 @@ node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、
 ## Rust 版（`rust-port` 分支，开发中）
 
 Node 版的 Rust 移植在 `rust/` 目录，目标是与 Node 版行为一致、共用 `config.json` 与 `meta-cache.json`，Node 版保留可回退。
-截至 2026-12-20：`cargo test` 94 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）。Termux/Linux 构建尚未验证；断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。
+截至 2026-12-20：`cargo test` 94 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI；WSL Ubuntu 24.04 原生构建与自检/渲染/远程播放也已通过。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）。Termux 真机尚未验证；断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。
 
 ```powershell
 cd rust
 cargo build --release
 .\target\release\tp.exe "<你的音乐目录>"
+```
+
+想先试用 Rust 版又不想动 `tp`（Node 版）：在仓库根目录运行 `install-tp-rs.cmd`，之后用 `tp-rs` 启动；两个命令互不影响。打包 Rust 版（单 exe + README/LICENSE + 截图）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 [-NoDocs] [-Build]
 ```
 
 详见 [rust/README.md](rust/README.md) 与 [rust/PLAN.md](rust/PLAN.md)。
