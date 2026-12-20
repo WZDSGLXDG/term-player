@@ -403,4 +403,96 @@ mod tests {
         let _ = store.open_disk(&cache_path.to_string_lossy());
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    fn cache_json(path: &str, size: u64, mtime_ms: f64, duration: f64) -> String {
+        let mut files = serde_json::Map::new();
+        files.insert(
+            path.to_string(),
+            serde_json::json!({
+                "size": size,
+                "mtimeMs": mtime_ms,
+                "meta": {"ok": true, "duration": duration, "codec": "cached"}
+            }),
+        );
+        serde_json::json!({"v": 1, "files": files}).to_string()
+    }
+
+    #[test]
+    fn disk_cache_hits_stale_forget_and_no_spawn_checks() {
+        let d = std::env::temp_dir().join(format!("tp-probe-node-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("01. A歌.mp3");
+        std::fs::write(&f, b"abc").unwrap();
+        let st = std::fs::metadata(&f).unwrap();
+        let mt = mtime_of(&st);
+        let path = f.to_string_lossy().into_owned();
+        let cache_path = d.join("meta-cache.json");
+
+        // 命中：size+mtime 一致 → 直接用缓存，true 且不起 ffprobe
+        std::fs::write(&cache_path, cache_json(&path, st.len(), mt, 999.0)).unwrap();
+        let mut store = ProbeStore::new();
+        assert_eq!(store.open_disk(&cache_path.to_string_lossy()), 1);
+        store.reset_stats();
+        let hit = store.probe("ffprobe-not-needed", &path);
+        assert!(hit.ok);
+        assert_eq!(hit.duration, 999.0);
+        assert_eq!(hit.codec, "cached");
+        assert_eq!(store.stats.spawns, 0, "命中时不应起进程");
+        assert_eq!(store.stats.disk_hits, 1);
+        // 第二次走内存命中，即使 ffprobe 不存在也不再探测
+        let again = store.probe("ffprobe-not-needed", &path);
+        assert_eq!(again.duration, 999.0);
+        assert_eq!(store.stats.mem_hits, 1);
+        assert_eq!(store.stats.spawns, 0);
+
+        // 失效：size 对不上 → 重新探测（故意给不存在的 ffprobe 走失败分支）
+        std::fs::write(&cache_path, cache_json(&path, st.len() + 1, mt, 111.0)).unwrap();
+        let mut store = ProbeStore::new();
+        store.open_disk(&cache_path.to_string_lossy());
+        store.reset_stats();
+        let miss = store.probe("ffprobe-not-needed", &path);
+        assert!(!miss.ok, "size 对不上 → 缓存作废，重新探测失败");
+        assert!(store.stats.spawns >= 1);
+        assert!(store.stats.stale >= 1);
+        assert_eq!(store.stats.errors, 1);
+
+        // 没有新数据时不写盘
+        let write_path = d.join("write-test.json");
+        let mut fresh = ProbeStore::new();
+        fresh.open_disk(&write_path.to_string_lossy());
+        assert!(!fresh.flush_now());
+        assert!(!write_path.exists(), "没有新数据时不写盘");
+
+        // forget 从磁盘缓存里摘掉一条；失败的 meta 不写入磁盘
+        std::fs::write(&cache_path, cache_json(&path, st.len(), mt, 7.0)).unwrap();
+        let mut store = ProbeStore::new();
+        store.open_disk(&cache_path.to_string_lossy());
+        assert_eq!(store.disk_size(), 1);
+        store.forget(&path);
+        assert_eq!(store.disk_size(), 0);
+        let mut store = ProbeStore::new();
+        store.open_disk(&write_path.to_string_lossy());
+        let bad = Meta {
+            ok: false,
+            duration: 5.0,
+            ..Default::default()
+        };
+        store.remember(&path, 123, 1.0, &bad);
+        assert_eq!(store.disk_size(), 0, "remember 只收 ok 的元数据");
+        assert!(!store.flush_now());
+        assert!(!write_path.exists());
+
+        // 损坏/缺失的缓存文件：openDisk 返回 0 不崩
+        std::fs::write(&write_path, b"not json").unwrap();
+        let mut store = ProbeStore::new();
+        assert_eq!(store.open_disk(&write_path.to_string_lossy()), 0);
+        let mut store = ProbeStore::new();
+        assert_eq!(
+            store.open_disk(&d.join("missing.json").to_string_lossy()),
+            0
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

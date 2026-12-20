@@ -1306,7 +1306,8 @@ impl App {
         }
     }
 
-    fn poll_remote(&mut self) {
+    /// 收取后台远程库扫描结果（`tick` 每帧调用；测试可直接驱动）。
+    pub fn poll_remote(&mut self) {
         let Some(rx) = &self.pending_remote else {
             return;
         };
@@ -1351,7 +1352,8 @@ impl App {
         }
     }
 
-    fn poll_lyrics(&mut self) {
+    /// 收取后台远程歌词结果（`tick` 每帧调用；测试可直接驱动）。
+    pub fn poll_lyrics(&mut self) {
         let mut i = 0;
         while i < self.pending_lyrics.len() {
             match self.pending_lyrics[i].2.try_recv() {

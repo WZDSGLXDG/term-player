@@ -37,6 +37,9 @@ fn start_stub(routes: Vec<(&'static str, u16, &'static str)>) -> Stub {
         while !stop2.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((mut st, _)) => {
+                    // Windows 上 accept() 出来的套接字继承监听套接字的非阻塞模式，
+                    // 先切回阻塞，避免读到 WouldBlock 把请求当成空请求处理。
+                    st.set_nonblocking(false).unwrap();
                     let _ = st.set_read_timeout(Some(Duration::from_secs(2)));
                     let mut buf = [0u8; 4096];
                     let mut n = 0;
