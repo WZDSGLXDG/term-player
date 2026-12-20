@@ -5,7 +5,7 @@ Node 基线：`test/run-tests.js`（2026-12-20，431 通过 / 0 失败，31 个�
 条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 431）。
 
 Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
-另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（约 6.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
+另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（Windows 约 6.8 s；WSL Ubuntu 24.04 原生构建 94/0，真实库 221 首自检约 8.5–8.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
 
 | # | Node 断言块（条数） | Rust 覆盖 | 状态 |
 |---|---|---|---:|

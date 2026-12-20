@@ -96,7 +96,8 @@ function baseState() {
   };
 }
 
-const OPTS = { dir: 'X:\\m', lyricsDirs: [], lyricsLines: 0, recursive: true, volume: 80, start: 0 };
+// dir 用正斜杠：Windows / Linux 的 basename 都得到 'm'
+const OPTS = { dir: 'X:/m', lyricsDirs: [], lyricsLines: 0, recursive: true, volume: 80, start: 0 };
 const BACKEND = { position: 12.3, duration: 200, state: 'playing', speed: 1, volume: 80 };
 
 function mkEq(gains, preamp, bass, treble, limit) {
@@ -202,4 +203,3 @@ for (const c of CASES) {
   written++;
 }
 console.log(`wrote ${written} golden frames to ${__dirname}`);
-

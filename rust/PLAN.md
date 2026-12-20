@@ -1,6 +1,6 @@
 # term-player Rust 重写整体计划
 
-> 状态：M0–M3 已实现并通过验证；M4 硬化/性能/文档大部分完成，Termux/Linux 构建与切换 `tp` 待做（2026-12-20）。
+> 状态：M0–M3 已实现并通过验证；M4 硬化/性能/文档大部分完成，Linux（WSL）原生构建与自检已通过，Termux 真机与切换 `tp` 待做（2026-12-20）。
 > 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`，Node 版原样保留。
 
 ## 1. 已确认的决策
@@ -151,6 +151,7 @@ rust/
 - 2026-12-20 补测：远程 HTTPS 实联（`examples/remote_e2e.rs`）初跑暴露 ureq 3 默认 Rustls 未开特性会 panic，已改为显式 NativeTls 并加回归单测；真实 share-music 扫描 221 首约 190–230 ms，歌词抽样命中，新增 `tests/remote_http.rs` 本地 HTTP stub 覆盖 /api/list 递归、401、/api/lyrics 200/404/500。
 - 测试：`rust/tests/golden/` 27 帧 golden（`tests/golden_frames.rs`）与 Node 逐行全等；`rust/tests/app_behaviour.rs` 17 项行为集成（第 6 轮补：`App.load_stub` 测试桩接住 `play_song` 的载入线程，慢 40ms/快 5ms 两个并发载入，旧载入晚到不改 playing/后端 file/loading、不报错，`follow=false` 不移动光标；第 5 轮补：按键行为、播放模式表/循环/next_index 方向、`]`/`[` 多级分类与空父分类；第 3 轮补：刷新后光标跟歌/不误停远程歌、切库后分类树与「♪ 远程库」标题、歌词索引延迟建/增量复用与删除/空结果负缓存、洗牌 40 次合法性与提示条）；断言对照表 `rust/tests/PARITY.md`（33 块，标出 🟡/⬜ 待补）。
 - 实测：Windows Terminal + pwsh 7 真实 TUI 交互、退出恢复正常；PowerShell 5.1 不再要求。
+- Linux（WSL Ubuntu 24.04，2026-12-20）：原生 `cargo build --release` 通过（rustup 1.99、build-essential、libssl-dev、mpv 0.37）；`cargo test` 94/0（修掉测试夹具里硬编码的 Windows 路径分隔符，golden 比较前把 `\` 归一为 `/`，`dir` 改 `X:/m`）；`--selftest` 在真实曲库（221 首、209 个歌词索引）全过，约 8.5–8.8 s；`--rendertest` 0 超宽；`--help`/`--show-config` 正常。测试副本在 WSL `~/tp-rust`。
 - 性能（`rust/scripts/bench.ps1`，219 首，5 次中位）：`--help` Node 61.8 ms / Rust 30.1 ms；`--rendertest 100x30` 136.1 / 75.3 ms；峰值 RSS Node ~72 MB / Rust ~11 MB。
 - Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。
-- 待办：Termux/Linux 构建（交叉目标已从 rsproxy 镜像装上 `x86_64-unknown-linux-gnu` / `aarch64-linux-android`，但 Linux 交叉 `cargo check` 因 native-tls 的 openssl-sys 缺交叉 OpenSSL 头而失败；Termux 机上原生 `pkg install rust openssl` 待实机验证）；PARITY 中仅余 `/media` 字节流未直接校验（mpv 侧集成）；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
+- 待办：Termux 真机（Android 交叉目标已装，但 Linux 交叉 `cargo check` 因 native-tls 的 openssl-sys 缺交叉 OpenSSL 头而失败；Linux 已改用 WSL 原生构建验证；Termux 机上原生 `pkg install rust openssl` 待实机验证）；PARITY 中仅余 `/media` 字节流未直接校验（mpv 侧集成）；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。

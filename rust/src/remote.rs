@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(s.path, "remote:/中V/眠/a.flac");
         assert_eq!(s.base, "a");
         assert_eq!(s.ext, ".flac");
-        assert_eq!(s.rel_dir, "中V\\眠");
+        assert_eq!(s.rel_dir, ["中V", "眠"].join(std::path::MAIN_SEPARATOR_STR));
         assert!(s.url.unwrap().contains("mp3=1&br=192&t=tok"));
         assert!(s.lyric_url.unwrap().contains("/api/lyrics?path="));
     }

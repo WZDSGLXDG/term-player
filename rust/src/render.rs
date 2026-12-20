@@ -1553,9 +1553,10 @@ mod tests {
     }
 
     fn base_state() -> State {
+        let nest = ["中V", "眠"].join(std::path::MAIN_SEPARATOR_STR);
         let songs = vec![
-            song("X:/m/中V/眠/a", "中V\\眠", "第一首"),
-            song("X:/m/中V/眠/b", "中V\\眠", "第二首歌曲名字比较长"),
+            song("X:/m/中V/眠/a", &nest, "第一首"),
+            song("X:/m/中V/眠/b", &nest, "第二首歌曲名字比较长"),
             song("X:/m/中V/c", "中V", "第三首"),
             song("X:/m/日V/d", "日V", "第四首"),
         ];
@@ -1569,7 +1570,7 @@ mod tests {
                 count: 1,
             },
             DirCount {
-                name: "中V\\眠".into(),
+                name: nest.clone(),
                 count: 2,
             },
         ];
@@ -1579,7 +1580,7 @@ mod tests {
             view: songs,
             dirs,
             sel: 1,
-            playing: Some(song("X:/m/中V/眠/a", "中V\\眠", "第一首")),
+            playing: Some(song("X:/m/中V/眠/a", &nest, "第一首")),
             view_mode: "lyrics".into(),
             ..Default::default()
         }
@@ -1936,13 +1937,15 @@ mod tests {
     fn tree_layout_and_selection() {
         let mut st = base_state();
         st.view_mode = "list".into();
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let small = ["大分类", "小分类"].join(sep);
         st.dirs = vec![
             DirCount {
                 name: "大分类".into(),
                 count: 2,
             },
             DirCount {
-                name: "大分类\\小分类".into(),
+                name: small.clone(),
                 count: 1,
             },
             DirCount {
@@ -1950,7 +1953,7 @@ mod tests {
                 count: 5,
             },
         ];
-        st.dir_filter = Some("大分类\\小分类".into());
+        st.dir_filter = Some(small.clone());
         let opts = Opts::default();
         let f = render_lines(&st, None, &opts, 60, 30, 0);
         let pl: Vec<String> = f.lines.iter().map(|l| plain(l)).collect();
@@ -1978,7 +1981,7 @@ mod tests {
         // 深目录在 40 列下不超宽
         st.dir_filter = None;
         st.dirs = vec![DirCount {
-            name: ["一层", "二层", "三层", "四层", "五层", "六层"].join("\\"),
+            name: ["一层", "二层", "三层", "四层", "五层", "六层"].join(sep),
             count: 1,
         }];
         let f = render_lines(&st, None, &opts, 40, 24, 0);
@@ -2364,6 +2367,7 @@ mod tests {
     #[test]
     fn list_groups_songs_by_folder_like_node() {
         use crate::library::rebuild_dirs;
+        let nest = ["中V", "眠"].join(std::path::MAIN_SEPARATOR_STR);
         let mk = |base: &str, rel: &str, dur: f64| -> Song {
             let path = if rel.is_empty() {
                 format!("X:/demo/{}", base)
@@ -2384,9 +2388,9 @@ mod tests {
             mk("日V二", "日V", 220.0),
             mk("中V一", "中V", 230.0),
             mk("中V二", "中V", 240.0),
-            mk("眠一", "中V\\眠", 250.0),
-            mk("眠二", "中V\\眠", 260.0),
-            mk("眠三", "中V\\眠", 270.0),
+            mk("眠一", &nest, 250.0),
+            mk("眠二", &nest, 260.0),
+            mk("眠三", &nest, 270.0),
         ];
         let (dirs, filter) = rebuild_dirs(&songs, None);
         let mut st = base_state();
@@ -2479,11 +2483,11 @@ mod tests {
         );
 
         // 只剩一组时不画组头，歌也不额外缩进
-        st.dir_filter = Some("中V\\眠".to_string());
+        st.dir_filter = Some(nest.clone());
         st.view = st
             .songs
             .iter()
-            .filter(|s| s.rel_dir == "中V\\眠")
+            .filter(|s| s.rel_dir == nest)
             .cloned()
             .collect();
         st.sel = 0;
@@ -2556,6 +2560,8 @@ mod tests {
     fn tree_vertical_lyrics_view_and_columns_like_node() {
         let mut st = base_state();
         let opts = Opts::default();
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let nest = ["中V", "眠"].join(sep);
         // 纯竖排：一行一个分类，兄弟不拼行
         st.view_mode = "list".into();
         st.dirs = vec![
@@ -2602,7 +2608,7 @@ mod tests {
         assert!(
             !pl.iter()
                 .filter(|l| l.contains("├─") || l.contains("└─"))
-                .any(|l| l.contains("中V\\眠")),
+                .any(|l| l.contains(&nest)),
             "树里不出现父\\子平铺写法"
         );
 
@@ -2614,11 +2620,11 @@ mod tests {
                 count: 158,
             },
             DirCount {
-                name: "中V\\眠".into(),
+                name: nest.clone(),
                 count: 4,
             },
         ];
-        st.dir_filter = Some("中V\\眠".into());
+        st.dir_filter = Some(nest.clone());
         let f = render_lines(&st, None, &opts, 80, 24, 0);
         let pl: Vec<String> = f.lines.iter().map(|l| plain(l)).collect();
         assert!(
@@ -2626,7 +2632,7 @@ mod tests {
             "歌词视图不画分类树"
         );
         assert!(
-            pl[0].contains("中V\\眠"),
+            pl[0].contains(&nest),
             "歌词视图第 1 行带出当前分类: {:?}",
             pl[0]
         );

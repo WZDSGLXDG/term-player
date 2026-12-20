@@ -13,6 +13,10 @@ use tp::render;
 use tp::state::{Lrc, Opts, State};
 use tp::ui;
 
+fn nest_dir() -> String {
+    ["中V", "眠"].join(std::path::MAIN_SEPARATOR_STR)
+}
+
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -53,7 +57,7 @@ fn mk_song(
     let rel_path = if rel_dir.is_empty() {
         name.clone()
     } else {
-        format!("{}\\{}", rel_dir, name)
+        format!("{}{}{}", rel_dir, std::path::MAIN_SEPARATOR, name)
     };
     let path = format!("X:/m/{}/{}", rel_dir.replace('\\', "/"), name);
     Song {
@@ -71,10 +75,12 @@ fn mk_song(
 }
 
 fn base_songs() -> Vec<Song> {
+    let nest = nest_dir();
+    let nest = nest.as_str();
     vec![
-        mk_song("中V\\眠", "第一首", "flac", "第一首", "歌手", "专辑", 200.0),
+        mk_song(nest, "第一首", "flac", "第一首", "歌手", "专辑", 200.0),
         mk_song(
-            "中V\\眠",
+            nest,
             "第二首歌曲名字比较长",
             "mp3",
             "第二首歌曲名字比较长",
@@ -120,6 +126,7 @@ fn mk_lrc() -> Lrc {
 
 fn base_state() -> State {
     let songs = base_songs();
+    let nest = nest_dir();
     State {
         songs: songs.clone(),
         local_songs: songs.clone(),
@@ -139,7 +146,7 @@ fn base_state() -> State {
                 count: 1,
             },
             DirCount {
-                name: "中V\\眠".into(),
+                name: nest.clone(),
                 count: 2,
             },
         ],
@@ -200,7 +207,8 @@ fn make_state(name: &str) -> State {
             s.lrc = None;
         }
         "list-filtered" => {
-            s.dir_filter = Some("中V\\眠".into());
+            let nest = nest_dir();
+            s.dir_filter = Some(nest);
             s.view = s.songs[0..2].to_vec();
             s.sel = 1;
         }
@@ -286,6 +294,11 @@ fn mk_backend(state: &State) -> MpvBackend {
     b
 }
 
+/// 换行符之外，golden 文本里的目录分隔符也按平台归一化（Windows golden 用 `\`）。
+fn norm_line(s: &str) -> String {
+    s.replace('\\', "/")
+}
+
 #[test]
 fn golden_frames_match_node() {
     let dir = golden_dir();
@@ -309,14 +322,18 @@ fn golden_frames_match_node() {
 
         let state = make_state(scenario);
         let opts = Opts {
-            dir: Some("X:\\m".into()),
+            dir: Some("X:/m".into()),
             ..Opts::default()
         };
         let backend = mk_backend(&state);
         let frame = render::render_lines(&state, Some(&backend), &opts, cols, rows, 0);
-        let got: Vec<String> = frame.lines.iter().map(|l| ui::strip_ansi(l)).collect();
+        let got: Vec<String> = frame
+            .lines
+            .iter()
+            .map(|l| norm_line(&ui::strip_ansi(l)))
+            .collect();
         let want_text = fs::read_to_string(dir.join(file)).unwrap();
-        let want: Vec<String> = want_text.split('\n').map(|s| s.to_string()).collect();
+        let want: Vec<String> = want_text.split('\n').map(norm_line).collect();
 
         checked += 1;
         if got != want {

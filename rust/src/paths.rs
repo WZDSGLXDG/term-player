@@ -107,7 +107,12 @@ mod tests {
 
     #[test]
     fn relative_descendant() {
-        let rel = relative(r"D:\Music", r"D:\Music\中V\眠\a.flac");
-        assert_eq!(rel, r"中V\眠\a.flac");
+        let root = std::env::temp_dir().join("tp-rel-root");
+        let target = root.join("中V").join("眠").join("a.flac");
+        let rel = relative(&root.to_string_lossy(), &target.to_string_lossy());
+        assert_eq!(
+            rel,
+            ["中V", "眠", "a.flac"].join(std::path::MAIN_SEPARATOR_STR)
+        );
     }
 }
