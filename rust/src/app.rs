@@ -550,6 +550,9 @@ pub fn split_keys(chunk: &str) -> Vec<String> {
 // ---------------- App ----------------
 /// 一首等待远程歌词回包的请求（歌 path、歌 name、接收端）。
 pub type PendingLyric = (String, String, Receiver<Result<Option<String>, String>>);
+/// 测试桩：替代真实 `MpvBackend::load` 执行一次载入（src、时长、起点、参数）。
+/// 生产环境为 `None`，走真实 mpv；测试用它在同一进程里模拟慢/快两次并发载入。
+pub type LoadStub = Arc<dyn Fn(&str, f64, f64, &LoadOpts) -> Result<(), String> + Send + Sync>;
 
 pub struct App {
     pub state: State,
@@ -564,6 +567,7 @@ pub struct App {
     pub meta_queue: VecDeque<String>,
     pub load_seq: u64,
     pub pending_load: Option<Receiver<(u64, Result<(), String>)>>,
+    pub load_stub: Option<LoadStub>,
     pub pending_remote: Option<Receiver<Result<Vec<Song>, String>>>,
     pub remote_announce: bool,
     pub pending_lyrics: Vec<PendingLyric>,
@@ -599,6 +603,7 @@ impl App {
             meta_queue: VecDeque::new(),
             load_seq: 0,
             pending_load: None,
+            load_stub: None,
             pending_remote: None,
             remote_announce: false,
             pending_lyrics: Vec::new(),
@@ -1233,8 +1238,12 @@ impl App {
         };
         let (tx, rx) = mpsc::channel();
         self.pending_load = Some(rx);
+        let stub = self.load_stub.clone();
         thread::spawn(move || {
-            let r = be.load(&src, dur, start, &lo);
+            let r = match stub {
+                Some(f) => f(&src, dur, start, &lo),
+                None => be.load(&src, dur, start, &lo),
+            };
             let _ = tx.send((gen, r));
         });
     }
@@ -1269,7 +1278,8 @@ impl App {
         }
     }
 
-    fn poll_load(&mut self) {
+    /// 收取后台载入线程的结果；由 `tick` 每帧调用，测试也可直接驱动。
+    pub fn poll_load(&mut self) {
         let Some(rx) = &self.pending_load else { return };
         match rx.try_recv() {
             Ok((gen, res)) => {

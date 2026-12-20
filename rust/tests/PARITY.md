@@ -4,7 +4,7 @@ Node 基线：`test/run-tests.js`（2026-12-20，431 通过 / 0 失败，31 个�
 状态：✅ 有对应自动测试（快照/单测/集成）；🟡 行为已移植，自动覆盖部分条目或由 golden 帧/自检/手测间接覆盖；⬜ 尚未自动化。
 条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 431）。
 
-Rust 侧自动测试共 93 项（`cargo test`）：60 lib 单测 + 16 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
+Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
 另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（约 6.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
 
 | # | Node 断言块（条数） | Rust 覆盖 | 状态 |
@@ -24,7 +24,7 @@ Rust 侧自动测试共 93 项（`cargo test`）：60 lib 单测 + 16 `tests/app
 | 13 | 远程库 song 形状（11） | `remote.rs::to_song_builds_urls`；`tests/remote_http.rs`（真实 HTTP 往返：递归 `/api/list`、rel_dir/base/ext/size、`mp3=1&br=&t=` 与歌词 URL、compare_zh 排序）；`tests/remote_app.rs::lazy_remote_load_then_switch_library_and_lyrics`（App 层真扫：4 首远程歌的 url/lyric_url、分类树含 `(根目录)` 桶、多级目录） | ✅ |
 | 14 | 本地库 / 远程库切换（14） | `app_behaviour::switch_lib_moves_between_local_and_remote`、`switch_lib_updates_dirs_labels_and_help`（分类树/标题「♪ 远程库」/根节点/help r）；`tests/remote_app.rs`（懒加载：首次 r 只发请求不切库、加载中再按 r 只提示等待、完成后自动切库并提示「已切到远程库（4 首）」、切回本地不触网、再切远程立即生效；无远程配置/缺 token 的提示） | ✅ |
 | 15 | 元数据磁盘缓存（17） | `probe.rs`: `disk_cache_roundtrip_and_evict`、`parse_probe_json_extracts_meta`、`disk_cache_hits_stale_forget_and_no_spawn_checks`（size+mtime 命中周期 0 次 spawn / disk_hits=1、内存二次命中 mem_hits=1、size 不符 stale≥1 重新探测、无新数据不写盘、`remember` 忽略失败 meta、`forget` 摘磁盘条目、损坏/缺失缓存 open_disk 返回 0） | ✅ |
-| 16 | 切歌并发（5） | `tests/args_and_keys.rs::stale_load_result_is_ignored`：旧的迟到载入（成功/失败）不会复位 loading 或报错；`--selftest` 覆盖单路 | 🟡 |
+| 16 | 切歌并发（5） | `tests/app_behaviour.rs::concurrent_loads_slow_one_loses_like_node`：经 `App.load_stub` 注入慢 40ms/快 5ms 两个并发载入，立刻 `loading=true`，结束后最终停在第二首、后端 file 也是第二首、loading 复位、`follow=false` 光标仍 0、旧载入晚到被丢弃不报错；`tests/args_and_keys.rs::stale_load_result_is_ignored`（旧迟到结果成功/失败均被忽略）；`--selftest` 覆盖单路 | ✅ |
 | 17 | 远程歌的载入超时（2） | `tests/args_and_keys.rs::load_timeout_remote_30s_local_4s`（远程 30000 / 本地 4000）；`--selftest` 实测本地超时链路 | ✅ |
 | 18 | 列表显示名（未探测元数据时）（7） | `format.rs`: `display_name_strips_number_and_tail`、`label_prefers_meta_title`、`info_bits_order` | ✅ |
 | 19 | 搜索输入框（11） | `app_behaviour::search_input_filters_and_clears`；`render.rs::help_input_box_widths_and_cursor`；golden `list-search` | ✅ |
@@ -47,7 +47,7 @@ Rust 侧自动测试共 93 项（`cargo test`）：60 lib 单测 + 16 `tests/app
 
 1. 第 5 轮已把 分类树 / 列表分组 / 歌词高亮 / 按键行为 / 分类切换 / 播放模式 从 🟡 补上专门断言（`render.rs` 新增 3 个测试、`app_behaviour.rs` 新增 3 个测试），还剩下面两项。
 2. 远程库：`tests/remote_http.rs` 已用本地 HTTP stub 覆盖 `/api/list` 递归、坏 token 401、`/api/lyrics` 200/404/500；`tests/remote_app.rs` 覆盖 App 层的懒加载、切库、远程歌词缓存与 404 提示（顺带修了 HTTP stub 在 Windows 上 accept 后继承非阻塞模式的竞态）；另外 `examples/remote_e2e.rs` 对真实 share-music 跑通（221 首，约 190–230 ms，歌词能取到）。`/media` 字节流由 mpv 拉取，目前没有 Rust 侧直接校验。
-3. 切歌并发目前用 `apply_load_result(gen)` 守卫测试模拟迟到结果；如需逐条对齐 Node 的慢/快后端桩，可给 `App` 抽一层后端 trait。
+3. 切歌并发已有慢/快桩（`App.load_stub` 只替换 `load` 调用，生产为 None 走真实 mpv），`stale_load_result_is_ignored` 继续覆盖守卫本身；Node 侧 `setBackend` 整体换桩能力暂未复制，如后续需要再抽象后端 trait。
 
 ## 其他验证
 

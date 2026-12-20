@@ -29,7 +29,7 @@ cargo build --release
 
 ## 验证结果（2026-12-20 复测）
 
-- `cargo test`：93 passed / 0 failed（60 lib + 16 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 1 `golden_frames`，golden 含 27 帧）。
+- `cargo test`：94 passed / 0 failed（60 lib + 17 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 1 `golden_frames`，golden 含 27 帧）。
 - 远程 HTTPS 实联（`examples/remote_e2e.rs`，真实 share-music）：扫描 221 首约 190–230 ms，歌词抽样能取到。
 - `cargo clippy --all-targets`：0 警告；`cargo fmt` 通过。
 - `--rendertest` 矩阵（120/100/80/76/70/60/40 × 30/24/20/18 = 28 组）：超宽 0 行。

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tp::app::{self, App};
-use tp::backend::{BackendOpts, MpvBackend};
+use tp::backend::{BackendOpts, LoadOpts, MpvBackend};
 use tp::config::ConfigStore;
 use tp::library::{Meta, Song};
 use tp::state::Opts;
@@ -84,6 +84,82 @@ fn with_backend(app: &mut App, volume: f64, volume_max: f64) {
         ..Default::default()
     });
     app.backend = Some(Arc::new(b));
+}
+
+#[test]
+fn concurrent_loads_slow_one_loses_like_node() {
+    // 对应 Node「切歌并发」：慢的旧载入（40ms）晚于新的快载入（5ms）回来，
+    // 不能让旧结果把 playing/后端 file 改回去，也不能把新载入的 loading 复位。
+    let mk = |path: &str, name: &str| {
+        let mut s = song(path, "");
+        s.meta = Some(Meta {
+            ok: true,
+            duration: 200.0,
+            ..Default::default()
+        });
+        s.name = name.to_string();
+        s
+    };
+    let slow = mk("/m/慢歌.mp3", "慢歌.mp3");
+    let fast = mk("/m/快歌.mp3", "快歌.mp3");
+    let mut app = app_with("concurrent", vec![slow.clone(), fast.clone()]);
+    with_backend(&mut app, 80.0, 200.0);
+    let be = app.backend.clone().unwrap();
+    // 两个载入线程谁先被调度不确定：用一条 channel 保证「慢的先进入 load、快的后进入」，
+    // 与 Node 单线程桩的调用顺序一致（慢的先把 file 设成慢歌，快的再设成快歌）。
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let rx = Arc::new(std::sync::Mutex::new(rx));
+    let stub = Arc::new(
+        move |src: &str, dur: f64, _start: f64, _lo: &LoadOpts| -> Result<(), String> {
+            // 模拟慢/快后端的 load：进入就改后端当前文件，然后按歌名延迟返回
+            if src.contains("慢歌") {
+                be.debug_set(src, dur, "playing", 0.0);
+                let _ = tx.send(());
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            } else {
+                let _ = rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_millis(500));
+                be.debug_set(src, dur, "playing", 0.0);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Ok(())
+        },
+    );
+    app.load_stub = Some(stub);
+
+    app.play_song(slow.clone(), 0.0, &LoadOpts::default(), true);
+    assert!(app.state.loading, "第一次载入在途时 loading 应为 true");
+    app.play_song(fast.clone(), 0.0, &LoadOpts::default(), false);
+    assert!(app.state.loading, "两次载入都在途时 loading 仍为 true");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.state.loading && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_load();
+    }
+    assert!(!app.state.loading, "最新一次载入完成后 loading 复位");
+    // 等慢的旧载入也回来，再收一次结果：必须被静默丢弃
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    app.poll_load();
+    assert_eq!(
+        app.state.playing.as_ref().map(|s| s.path.clone()),
+        Some(fast.path.clone()),
+        "最后调用的歌说了算"
+    );
+    assert_eq!(
+        app.backend.as_ref().unwrap().file().as_deref(),
+        Some(fast.path.as_str()),
+        "慢的旧载入晚回来不能把后端当前文件改回去"
+    );
+    assert_eq!(app.state.sel, 0, "follow=false 的切歌不移动光标");
+    assert!(
+        app.state.message.is_empty(),
+        "旧载入成功不应报错: {:?}",
+        app.state.message
+    );
+    assert!(!app.state.loading, "旧结果晚到不能让 loading 状态翻转");
 }
 
 #[test]
