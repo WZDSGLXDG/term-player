@@ -1023,7 +1023,7 @@ function handleOneShotOptions() {
     let okDir = false;
     try { okDir = fs.statSync(d).isDirectory(); } catch { okDir = false; }
     if (!okDir) { console.error('不是有效目录: ' + d); process.exit(1); }
-    saveConfig({ musicDir: d });
+    if (!saveConfig({ musicDir: d })) process.exit(1);
     console.log('默认音乐目录已设为：' + d);
     console.log('以后直接运行 node player.js（或双击 play.cmd）就会用它。');
     process.exit(0);
@@ -1034,7 +1034,7 @@ function handleOneShotOptions() {
     if (!/^https?:\/\//i.test(u)) { console.error('远程地址要以 http:// 或 https:// 开头: ' + u); process.exit(1); }
     const patchRemote = { remoteBase: u.replace(/\/+$/, ''), remoteToken: opts.remoteToken };
     if (opts.remoteBitrate) patchRemote.remoteBitrate = opts.remoteBitrate;
-    saveConfig(patchRemote);
+    if (!saveConfig(patchRemote)) process.exit(1);
     console.log('远程库已设为：' + u);
     if (opts.remoteBitrate) console.log('远程转码码率：' + opts.remoteBitrate + ' kbps');
     console.log('以后直接运行 tp，本地库和远程库都在；按 r 在两者之间切换。');
@@ -1194,7 +1194,7 @@ async function main() {
   mergeConfigIntoOpts(cfg);
 
   if (opts.forget) {
-    saveConfig({ last: null });
+    if (!saveConfig({ last: null })) process.exit(1);
     console.log('已忘掉上次播放进度（其它配置不变）');
     process.exit(0);
   }

@@ -21,7 +21,7 @@
 
 ## 2. 现状基线（main @ f3632ab）
 
-- Node 版：3841 行（`player.js` 1309 + `lib/` 2532），测试 1598 行 / 431 个断言。
+- Node 版：3841 行（`player.js` 1309 + `lib/` 2532），测试 1626 行 / 438 个断言（2026-12-20 新增 7 条一次性配置写入用例后）。
 - 播放后端只支持 mpv：Windows 命名管道 / Termux Unix socket，JSON IPC；`ffprobe` 探测本地元数据。
 - 远程库：`lib/remote.js` 递归拉 `/api/list`，媒体交给 mpv 直接拉 `/media?...&mp3=1&t=...`（可带 `&br=` 码率）。
 - 配置 `config.json` 键：`musicDir`、`ao`、`volume`、`volumeMax`、`speed`、`playMode`、`viewMode`、`dirFilter`、`last`、`lyricsDirs`、`remoteBase`、`remoteToken`、`remoteBitrate`、`eqOn`、`eqGains`、`eqPreamp`、`eqBass`、`eqTreble`、`eqLimit` 等。
@@ -93,7 +93,7 @@ rust/
 - 播放模式（顺序/循环/随机）、断点续播、音量上限（默认 200，最高 600）。
 - 10 段均衡器面板（前置/低音/高音/限幅）、实时生效、配置持久化。
 - 元数据探测与缓存、目录变化自动刷新、自检 `--selftest`、歌词/分类/提示栏的边界与宽度规则。
-- 验收：现有 431 个断言的行为逐条对应（表格记录在 `rust/tests/PARITY.md`，能测的都自动化）；真实 mpv 集成测试通过。
+- 验收：现有 438 个断言的行为逐条对应（表格记录在 `rust/tests/PARITY.md`，能测的都自动化）；真实 mpv 集成测试通过。
 
 ### M3 远程库 + 移动端（2–3 天）
 
@@ -112,7 +112,7 @@ rust/
 
 ## 6. 测试与验收方式
 
-- **行为对照**：把现有 `test/run-tests.js` 的 431 个断言分成清单，逐条移植为 Rust 单测/集成测试；暂时无法自动化的标注原因。
+- **行为对照**：把现有 `test/run-tests.js` 的 438 个断言分成清单，逐条移植为 Rust 单测/集成测试；暂时无法自动化的标注原因。
 - **帧快照**：从 Node 版抓关键画面（树/列表/歌词/搜索/EQ 面板，宽 100/80/76/60/40 × 多种行数，含 200×30 宽屏）存 `tests/golden/`；Rust 渲染去 ANSI 后逐行比对，差异视为回归（有意改进单独记录）。
 - **矩阵**：`--rendertest` 复刻，所有组合要求 0 超宽。
 - **真实集成**：本机 mpv 播放本地 flac/mp3、IPC 命令、退出清理；远程库连本机 share-music（现有服务端不动）。
@@ -147,11 +147,11 @@ rust/
 
 - 已建 `rust/` crate（lib `tp` + bin `tp`），模块：app / backend / config / eq / format / library / lyrics / paths / probe / remote / render / selftest / state / toolsearch / ui。
 - 实际选型与上表的差异：参数手写解析（保帮助/报错一致）、ANSI 渲染沿用 Node 算法（未用 ratatui）、`ureq` 按平台选 TLS 后端：Windows native-tls（schannel），非 Windows rustls + ring（不依赖 OpenSSL 头文件）、文件监视用轮询（未用 notify）。详见 `rust/README.md`。
-- 验证：`cargo test` 94/0（60 lib + 17 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 1 golden 27 帧）；`cargo clippy --all-targets` 0 警告；`cargo fmt` 通过；`--rendertest` 28 组（120/100/80/76/70/60/40 × 30/24/20/18）0 超宽；`--selftest` 全过（6.82 s）；`--help`、`--show-config` 与 Node 逐字节一致；Node 测试仍 431/0。
+- 验证：`cargo test` 98/0（60 lib + 17 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 4 `oneshot_config` + 1 golden 27 帧）；`cargo clippy --all-targets` 0 警告；`cargo fmt` 通过；`--rendertest` 28 组（120/100/80/76/70/60/40 × 30/24/20/18）0 超宽；`--selftest` 全过（6.82 s）；`--help`、`--show-config` 与 Node 逐字节一致；Node 测试仍 438/0。
 - 2026-12-20 补测：远程 HTTPS 实联（`examples/remote_e2e.rs`）初跑暴露 ureq 3 默认 Rustls 未开特性会 panic，已改为显式 NativeTls 并加回归单测；真实 share-music 扫描 221 首约 190–230 ms，歌词抽样命中，新增 `tests/remote_http.rs` 本地 HTTP stub 覆盖 /api/list 递归、401、/api/lyrics 200/404/500。
-- 测试：`rust/tests/golden/` 27 帧 golden（`tests/golden_frames.rs`）与 Node 逐行全等；`rust/tests/app_behaviour.rs` 17 项行为集成（第 6 轮补：`App.load_stub` 测试桩接住 `play_song` 的载入线程，慢 40ms/快 5ms 两个并发载入，旧载入晚到不改 playing/后端 file/loading、不报错，`follow=false` 不移动光标；第 5 轮补：按键行为、播放模式表/循环/next_index 方向、`]`/`[` 多级分类与空父分类；第 3 轮补：刷新后光标跟歌/不误停远程歌、切库后分类树与「♪ 远程库」标题、歌词索引延迟建/增量复用与删除/空结果负缓存、洗牌 40 次合法性与提示条）；断言对照表 `rust/tests/PARITY.md`（33 块，标出 🟡/⬜ 待补）。
+- 测试：`rust/tests/golden/` 27 帧 golden（`tests/golden_frames.rs`）与 Node 逐行全等；`rust/tests/app_behaviour.rs` 17 项行为集成（第 6 轮补：`App.load_stub` 测试桩接住 `play_song` 的载入线程，慢 40ms/快 5ms 两个并发载入，旧载入晚到不改 playing/后端 file/loading、不报错，`follow=false` 不移动光标；第 5 轮补：按键行为、播放模式表/循环/next_index 方向、`]`/`[` 多级分类与空父分类；第 3 轮补：刷新后光标跟歌/不误停远程歌、切库后分类树与「♪ 远程库」标题、歌词索引延迟建/增量复用与删除/空结果负缓存、洗牌 40 次合法性与提示条）；断言对照表 `rust/tests/PARITY.md`（34 块，标出 🟡/⬜ 待补）。
 - 实测：Windows Terminal + pwsh 7 真实 TUI 交互、退出恢复正常；PowerShell 5.1 不再要求。
-- Linux（WSL Ubuntu 24.04，2026-12-20）：原生 `cargo build --release` 通过（rustup 1.99、build-essential、mpv 0.37；TLS 改 rustls+ring 后在 WSL 卸掉 libssl-dev 仍通过）；`cargo test` 94/0（修掉测试夹具里硬编码的 Windows 路径分隔符，golden 比较前把 `\` 归一为 `/`，`dir` 改 `X:/m`）；`--selftest` 在真实曲库（221 首、209 个歌词索引）全过，约 8.5–8.8 s；`--rendertest` 0 超宽；`--help`/`--show-config` 正常。测试副本在 WSL `~/tp-rust`。
+- Linux（WSL Ubuntu 24.04，2026-12-20）：原生 `cargo build --release` 通过（rustup 1.99、build-essential、mpv 0.37；TLS 改 rustls+ring 后在 WSL 卸掉 libssl-dev 仍通过）；`cargo test` 98/0（同步 `oneshot_config` 后复跑；修掉测试夹具里硬编码的 Windows 路径分隔符，golden 比较前把 `\` 归一为 `/`，`dir` 改 `X:/m`）；`--selftest` 在真实曲库（221 首、209 个歌词索引）全过，约 8.5–8.8 s；`--rendertest` 0 超宽；`--help`/`--show-config` 正常。测试副本在 WSL `~/tp-rust`。
 - 性能（`rust/scripts/bench.ps1`，219 首，5 次中位）：`--help` Node 61.8 ms / Rust 30.1 ms；`--rendertest 100x30` 136.1 / 75.3 ms；峰值 RSS Node ~72 MB / Rust ~11 MB。
 - 真实 TUI 首帧（`rust/scripts/bench-firstframe.py`，Windows ConPTY 伪终端 140x40，`D:\glx\Music` 221 首，需要 `pip install pywinpty`）：计时从 spawn 到收到含 `♪` 的帧头。暖 meta-cache（预热 1 次后交替 5 次中位）：Node 83.0 ms / Rust 22.1 ms（setup 首字节 ~6 ms；进备用屏 Node ~78.9 / Rust ~19.9 ms）；清空 meta-cache 后首次各 1 次：Node 104.0 ms / Rust 137.8 ms。暖缓存下达到 <100 ms 目标；无缓存首启因 Rust 同步探测可见行显示真实时长而比 Node 慢，已在 README 记录。
 - Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。

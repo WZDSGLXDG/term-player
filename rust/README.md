@@ -31,7 +31,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 
 ## 已实现（2026-12-20）
 
-- 参数解析与 `--help` / `--show-config` / `--set-dir` / `--set-remote` 等：与 Node 版输出一致（已比对）。
+- 参数解析与 `--help` / `--show-config` / `--set-dir` / `--set-remote` 等：与 Node 版输出一致（已比对）；一次性配置写入（`--set-dir` / `--set-remote` / `--forget`）写盘失败时退出码 1、不打印成功提示（Node 同步修复）。
 - 本地扫描、多级分类树、三列布局（左树 / 中歌单 / 右歌词）、搜索、分组、滚动、歌词头部剥离。
 - 播放后端 mpv（Windows 命名管道 / Unix socket）：加载、暂停、seek、音量、倍速、EQ `af`、事件、超时；Windows 轮询读取避免命名管道同步读写互锁。
 - 配置原子写、损坏保护、10 秒节流、`pathKey` 大小写无关续播、`last` 续播。
@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 
 ## 验证结果（2026-12-20 复测）
 
-- `cargo test`：94 passed / 0 failed（60 lib + 17 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 1 `golden_frames`，golden 含 27 帧）。
+- `cargo test`：98 passed / 0 failed（60 lib + 17 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 4 `oneshot_config` + 1 `golden_frames`，golden 含 27 帧）。
 - 远程 HTTPS 实联（`examples/remote_e2e.rs`，真实 share-music）：扫描 221 首约 190–230 ms，歌词抽样能取到。
 - `cargo clippy --all-targets`：0 警告；`cargo fmt` 通过。
 - `--rendertest` 矩阵（120/100/80/76/70/60/40 × 30/24/20/18 = 28 组）：超宽 0 行。
@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 - 27 个 golden 帧与 Node 版逐行全等（渲染去 ANSI 后比对，含 list/lyrics/搜索/EQ 面板/远程/窄屏）。
 - 真实曲库 `--rendertest`：Node 与 Rust 输出行数/宽度一致、0 超宽；差异只在进度条脉冲位置（按时间闪烁）与未缓存行的时长——Node 只 `await` lookahead 的几首，其余靠后台 kickMeta 竞态补齐，常显示 `--:--`，Rust 同步探测把可见行全补齐（真实时长）。诊断输出不作逐字节对齐，交互渲染对齐由 27 帧 golden 保证。
 - `--show-config`、`--help` 与 Node 版逐字节一致。
-- Node 原测试仍 431/0 通过。
+- Node 测试 438/0 通过（新增 7 条一次性配置写入失败用例；Rust 侧 `tests/oneshot_config.rs` 4 项对应）。
 - 真实 TUI 已在 Windows Terminal + pwsh 7 中实测（键盘操作、列表/歌词视图、退出恢复）。PowerShell 5.1 不再作为支持目标（其控制台不解析 alt-screen 序列）。
 - 终端边界自动化（`rust/scripts/test-terminal.py`，pywinpty ConPTY，临时 `TP_CONFIG_DIR`，不碰真实配置）：非 TTY 启动打印提示并 rc=1、无 alt-screen；TUI 内 Ctrl+C 约 370–397 ms 退出 0 并恢复终端（离备用屏、显示光标、无 panic）；运行中 140x40→100x30 缩放约 0.8 s 内整帧重绘（最大引用行 30、页脚仍在），随后 `q` 退出 0。3/3 连续 4 次稳定通过。
 
@@ -88,7 +88,7 @@ RSS 是轮询采样到的 `PeakWorkingSet64`，属于近似值。结果符合 PL
 
 ## 待办
 
-- Linux 原生构建已在 WSL Ubuntu 24.04 实测通过（rustup 1.99 + build-essential + mpv 0.37；现已不再需要 libssl-dev）：`cargo build --release`、`cargo test` 94/0、`--selftest`（221 首真实库，含 mpv 播放/拖动/倍速/暂停载入/文件监视）全过、`--rendertest` 0 超宽、`--help`/`--show-config` 正常。验证方式：在 WSL 里卸掉 `libssl-dev` 后 `cargo clean && cargo build --release` 通过，`remote_e2e` / `remote_play_e2e`（含 `/media` Range 与 mpv 播放/seek/暂停/恢复）也通过。
+- Linux 原生构建已在 WSL Ubuntu 24.04 实测通过（rustup 1.99 + build-essential + mpv 0.37；现已不再需要 libssl-dev）：`cargo build --release`、`cargo test` 94/0（当时；本次新增 4 项后 Rust 共 98 项，尚未在 WSL 重跑）、`--selftest`（221 首真实库，含 mpv 播放/拖动/倍速/暂停载入/文件监视）全过、`--rendertest` 0 超宽、`--help`/`--show-config` 正常。验证方式：在 WSL 里卸掉 `libssl-dev` 后 `cargo clean && cargo build --release` 通过，`remote_e2e` / `remote_play_e2e`（含 `/media` Range 与 mpv 播放/seek/暂停/恢复）也通过。
 - Android 交叉构建（2026-12-20，Windows + NDK r27c，API 24）：`cargo check --target aarch64-linux-android`、`cargo build --release --target aarch64-linux-android` 通过，产物 `rust/target/aarch64-linux-android/release/tp` 为 ELF64 AArch64 PIE（6,187,408 B，仅依赖 `libdl.so`/`libc.so`）；`cargo test --no-run --target aarch64-linux-android` 可编出全部测试二进制（只编译，未在 Android 上运行）。一键脚本：`powershell -ExecutionPolicy Bypass -File rust\scripts\build-android.ps1 -Ndk <NDK目录>`（可加 `-Check` 只 check；NDK r27c 下载 781 MB，解压在 `D:\chengxu\android-ndk\android-ndk-r27c`）。注意脚本/NDK 路径按 Windows x86_64 写死；NDK r27c 需要 API 24 工具链（`aarch64-linux-android24-clang.cmd`）。
 - 无真机时的 Android 用户态模拟验证（2026-12-20，WSL Ubuntu 24.04）：`apt install qemu-user-static`，用 Android API 24 arm64 default 系统镜像（`dl.google.com/android/repository/sys-img/android/arm64-v8a-24_r09.zip`，约 305 MB；本地在 `D:\chengxu\android-sysimg\api24`，用 `debugfs` 从 `system.img` 抽出 `/bin`、`/lib64`、`/etc` 到 `rootfs/system/`）后 `qemu-aarch64-static -L <rootfs> rust/target/aarch64-linux-android/release/tp ...` 直接跑 Android NDK 产物（bionic linker 会警告 `unsupported flags DT_FLAGS_1=0x8000001`，无害）。验证结果：`--help` 输出与 Windows exe（去 CR 后）逐字节一致（2045 B，sha256 `fc79ff3a…c751`）；`--show-config` 输出 `{}` 与 Windows 一致；`--rendertest` 28 组尺寸（120/100/80/76/70/60/40 × 30/24/20/18）全部 rc=0 且 lyrics/list 两视图 0 超宽；PTY 下进入备用屏、`l` 切列表、`q` 退出码 0。**仅覆盖 bionic 用户态主流程（CLI 解析/渲染/终端控制），mpv/ffprobe 子进程、音频输出（aaudio/opensles）、IPC socket、Tailscale 远程与真实 Termux 环境仍未在 Android 上运行**（qemu 下没有 Android 音频服务与 aarch64 mpv；`--selftest` 因此未跑）。
 - Termux 用户态模拟验证（2026-12-20，WSL Ubuntu 24.04，proot + qemu-aarch64-static + Termux bootstrap aarch64）：把 Termux 的 `$PREFIX` 解进 API 24 rootfs，`apt install mpv ffmpeg`（mpv 0.42.0、ffmpeg 9.1），用 Android NDK 产物完整跑通：`--selftest --ao null` 全过（扫描/元数据/歌词/mpv 播放/seek/暂停/倍速/暂停载入/文件监视，12.66–14.57 s）；`--rendertest` 28 组尺寸全 0 超宽；PTY 下 TUI 本地 1 首 → `r` 切远程库（221 首；分类 纯音乐 12 / 其他 9 / 日V 19 / 中V 138）→ Enter 远程播放（进度 00:03 / 03:01）→ `q` 退出码 0。尚未验证：真实手机 Termux 上的 aaudio/opensles 音频输出、Android netd DNS、真机 adb（proot 用 `--ao null`，音频走宿主 null；qemu 无 Android 音频服务）。

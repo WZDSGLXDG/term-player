@@ -1,11 +1,11 @@
-# Node 431 条断言 → Rust 覆盖对照表
+# Node 438 条断言 → Rust 覆盖对照表
 
-Node 基线：`test/run-tests.js`（2026-12-20，431 通过 / 0 失败，31 个断言块）。
+Node 基线：`test/run-tests.js`（2026-12-20，438 通过 / 0 失败，32 个断言块）。
 状态：✅ 有对应自动测试（快照/单测/集成）；🟡 行为已移植，自动覆盖部分条目或由 golden 帧/自检/手测间接覆盖；⬜ 尚未自动化。
-条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 431）。
+条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 438）。
 
-Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
-另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（Windows 约 6.8 s；WSL Ubuntu 24.04 原生构建 94/0，真实库 221 首自检约 8.5–8.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
+Rust 侧自动测试共 98 项（`cargo test`）：60 lib 单测 + 17 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 4 `tests/oneshot_config.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
+另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（Windows 约 6.8 s；WSL Ubuntu 24.04 原生构建 98/0，真实库 221 首自检约 8.5–8.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
 
 | # | Node 断言块（条数） | Rust 覆盖 | 状态 |
 |---|---|---|---:|
@@ -42,6 +42,7 @@ Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app
 | 31 | 歌词索引增量重建（14） | `lyrics::tests::build_index_reuses_unchanged_and_drops_deleted`（首次全解析/没改零解析/改一只解析 1/删文件缩缓存/force 全解析/空结果负缓存）；`--selftest` 复用统计 | ✅ |
 | 32 | 均衡器（10 段 + 前置/低音/高音/限幅）与 100% 以上音量（33） | `eq.rs`: `filter_independent_limiter`、`filter_order_matches_node`、`clamp_rounding`、`items_have_14_entries`；`app_behaviour::eq_panel_keys_adjust_and_toggle`、`volume_keys_step_*` | ✅ |
 | 33 | 均衡器面板的渲染（13） | `render.rs`: `eq_panel_renders_and_scrolls`、`eq_panel_header_ansi_matches_node`；golden `eq-*` | ✅ |
+| 34 | 一次性配置写入失败退出码（7） | `tests/oneshot_config.rs`：`--set-dir`/`--set-remote`/`--forget` 在读坏的 config.json 上退出码 1、不打印成功提示、不覆盖原配置；全新配置时三条一次性写入成功且字段正确 | ✅ |
 
 ## 还需补齐的自动化（对应上表 ⬜/🟡 重点）
 
@@ -57,7 +58,7 @@ Rust 侧自动测试共 94 项（`cargo test`）：60 lib 单测 + 17 `tests/app
 - `--selftest`：6.82 s，本地 mpv 播放 1.5 s、seek、暂停 0.8 s 漂移 0、恢复、2x 倍速、暂停载入、文件监视全 OK。
 - 远程 HTTPS 实测（`examples/remote_e2e.rs`，真实 `https://star.tail055963.ts.net:8443`）：扫描 221 首 187–226 ms；抽样 12 首取歌词 1 首命中（其余 404 无歌词）。回归测试 `remote.rs::http_client_uses_expected_tls_provider` 守住 ureq 3 必须显式选 provider：Windows 断言 NativeTls，非 Windows 断言 Rustls + 已装 ring provider（不显式选会 panic）。2026-12-20 改 rustls+ring 后 WSL 卸掉 libssl-dev 复测通过，远程 e2e 与 `remote_play_e2e` 均 OK。
 - 远程播放实测（`examples/remote_play_e2e.rs`，`TP_AO=null` 静音）：扫描 221 首 183–191 ms；`/media?...&mp3=1&br=96` Range 请求返回 206、`audio/mpeg`、`Content-Range: bytes 0-2047/2208940`、前 2048 字节带 ID3 头；mpv 载入同一 URL 187–208 ms，播放 2.5 s 后 state=playing、pos≈2.50 s、dur≈183.5 s，seek 到 30 s 后 pos≈31.2 s，暂停 0.8 s 漂移 0.000 s，恢复后继续推进（32.01 s）。
-- Node `test/run-tests.js` 仍 431 通过 / 0 失败（Node 版未改动）。
+- Node `test/run-tests.js` 438 通过 / 0 失败（新增 7 条一次性配置写入断言；Node 与 Rust 同步修复：`--set-dir` / `--set-remote` / `--forget` 写盘失败时退出码 1，不再谎报成功；Rust `tests/oneshot_config.rs` 4 项对应）。
 - `tests/remote_app.rs` 连续重跑 15 次稳定通过（0 失败）；`tests/remote_http.rs` 连续 15 次通过。
 - 终端边界（`rust/scripts/test-terminal.py`，pywinpty ConPTY，140x40）：非 TTY rc=1 + 提示、无 alt-screen；Ctrl+C 恢复终端并 rc=0；resize 140x40→100x30 重绘到新尺寸（页脚在第 30 行）后 `q` 退出 0；3/3 连续 4 次稳定通过（依赖 `pip install pywinpty`）。
 - Android 模拟器 netd DNS（2026-12-20 API 30 `tp30`）：`10.0.2.2.nip.io` 经系统 DNS 解析到宿主 10.0.2.2；原生构建 TUI 切远程库 221 首并远程播放（00:24 / 03:01）、`q` 退出 0。真实手机 Tailscale MagicDNS 仍待验证。

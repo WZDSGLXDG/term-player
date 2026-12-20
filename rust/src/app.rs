@@ -2118,7 +2118,9 @@ pub fn run_main(argv: &[String]) -> i32 {
         }
         let mut patch = Map::new();
         patch.insert("musicDir".into(), Value::String(rds.clone()));
-        cfg.save(&patch);
+        if !cfg.save(&patch) {
+            return 1;
+        }
         println!("默认音乐目录已设为：{}", rds);
         println!("以后直接运行 node player.js（或双击 play.cmd）就会用它。");
         return 0;
@@ -2146,7 +2148,9 @@ pub fn run_main(argv: &[String]) -> i32 {
         if opts.remote_bitrate > 0.0 {
             patch.insert("remoteBitrate".into(), config::num(opts.remote_bitrate));
         }
-        cfg.save(&patch);
+        if !cfg.save(&patch) {
+            return 1;
+        }
         println!("远程库已设为：{}", u);
         if opts.remote_bitrate > 0.0 {
             println!("远程转码码率：{} kbps", opts.remote_bitrate);
@@ -2164,7 +2168,9 @@ pub fn run_main(argv: &[String]) -> i32 {
     if app.opts.forget {
         let mut patch = Map::new();
         patch.insert("last".into(), Value::Null);
-        app.cfg.save(&patch);
+        if !app.cfg.save(&patch) {
+            return 1;
+        }
         println!("已忘掉上次播放进度（其它配置不变）");
         return 0;
     }

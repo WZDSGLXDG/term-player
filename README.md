@@ -124,7 +124,7 @@ node player.js "$Music" --selftest                                    # 非交�
 node player.js "$Music" --rendertest                                  # 打印一帧并检查排版
 $env:TP_COLS=80; node player.js "$Music" --rendertest                 # 模拟 80x24 终端再看一遍排版
 node player.js "$Music" --mode shuffle                                # 播放模式：all/one/shuffle
-node test/run-tests.js                                                # 431 项单元测试
+node test/run-tests.js                                                # 438 项单元测试
 node player.js "$Music" --mpv "<mpv.exe 路径>"                       # 指定 mpv 可执行文件
 node player.js "$Music" --lyrics-lines 8                              # 歌词固定 8 行
 node player.js --set-dir "$Music"                                     # 记住默认目录（以后不用再输）
@@ -492,7 +492,7 @@ term-player/
 │  ├─ toolsearch.js   在 PATH 与常见安装位置里找可执行文件（ffprobe / mpv 共用）
 │  ├─ hide-window.ps1 把 mpv.net 的 GUI 窗口藏掉（mpv.exe 无窗口，调用无害）
 │  └─ check-window.ps1 数一个进程有几个可见窗口（排障用）
-└─ test/              431 项零依赖单元测试 + 格式/匹配/窗口自检
+└─ test/              438 项零依赖单元测试 + 格式/匹配/窗口自检
 ```
 
 ## 移动文件夹 / 换机器
@@ -565,7 +565,7 @@ tp                      # 新终端里直接可用
 ## 自检
 
 ```powershell
-node test/run-tests.js              # 431 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换/导出面/远程库懒加载/歌词索引延迟加载/均衡器（10 段 / 前置 / 低音高音 / 限幅）与音量上限
+node test/run-tests.js              # 438 项：参数解析/按键/歌词时序/匹配/播放模式/进度记忆/元数据缓存/显示名/渲染宽度/提示条/歌词索引增量/多级分类/分类树/列表分组/三列布局/歌词头部剥离/切歌并发/后端竞态/配置保护/窄屏兜底/远程库/本地远程切换/导出面/远程库懒加载/歌词索引延迟加载/均衡器（10 段 / 前置 / 低音高音 / 限幅）与音量上限/一次性配置写入失败退出码
 node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、seek、暂停、文件监视
 ```
 
@@ -574,7 +574,7 @@ node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、
 ## Rust 版（`rust-port` 分支，开发中）
 
 Node 版的 Rust 移植在 `rust/` 目录，目标是与 Node 版行为一致、共用 `config.json` 与 `meta-cache.json`，Node 版保留可回退。
-截至 2026-12-20：`cargo test` 94 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI，终端边界自动化（`rust/scripts/test-terminal.py`：非 TTY / Ctrl+C / resize，3/3）连续 4 次通过；WSL Ubuntu 24.04 原生构建与自检/渲染/远程播放也已通过；Android 交叉构建（NDK r27c，`aarch64-linux-android`，`rust/scripts/build-android.ps1`）通过，并在 WSL proot 模拟的 Termux 用户态下跑通 `--selftest --ao null`、`--rendertest` 与远程 TUI 播放；Android API 24 x86_64 模拟器（Termux x86_64 包，`build-android.ps1 -Arch x86_64`）实跑通过 selftest、rendertest 与 TUI 远程播放（`--ao null`）；Android API 30 x86_64 模拟器（`tp30`）实跑默认 AO（`aaudio`/`opensles` 初始化成功）下 selftest 通过、TUI 远程播放并 `q` 退出码 0；同一 API 30 模拟器 Termux 用户态内用 `rust 1.100.1` + `clang 21.1.8` 原生 `cargo build --release -j 1` 通过（`sh rust/scripts/termux-build.sh`，2m19s，6,783,088 B），默认 AO 下 `--selftest` 6.71–6.75s 全过、`--rendertest` 28 组 0 超宽。模拟器 API 30 上经 Android netd DNS 解析主机名访问远程库并播放已验证（10.0.2.2.nip.io）；真实手机 Termux 的音频输出与 Tailscale MagicDNS 仍待验证。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）；真实 TUI 首帧（`rust/scripts/bench-firstframe.py`，ConPTY 140x40，暖 meta-cache 5 次中位）Node 83.0ms / Rust 22.1ms，无缓存首启 Node 104.0ms / Rust 137.8ms。断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。
+截至 2026-12-20：`cargo test` 98 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI，终端边界自动化（`rust/scripts/test-terminal.py`：非 TTY / Ctrl+C / resize，3/3）连续 4 次通过；WSL Ubuntu 24.04 原生构建与自检/渲染/远程播放也已通过；Android 交叉构建（NDK r27c，`aarch64-linux-android`，`rust/scripts/build-android.ps1`）通过，并在 WSL proot 模拟的 Termux 用户态下跑通 `--selftest --ao null`、`--rendertest` 与远程 TUI 播放；Android API 24 x86_64 模拟器（Termux x86_64 包，`build-android.ps1 -Arch x86_64`）实跑通过 selftest、rendertest 与 TUI 远程播放（`--ao null`）；Android API 30 x86_64 模拟器（`tp30`）实跑默认 AO（`aaudio`/`opensles` 初始化成功）下 selftest 通过、TUI 远程播放并 `q` 退出码 0；同一 API 30 模拟器 Termux 用户态内用 `rust 1.100.1` + `clang 21.1.8` 原生 `cargo build --release -j 1` 通过（`sh rust/scripts/termux-build.sh`，2m19s，6,783,088 B），默认 AO 下 `--selftest` 6.71–6.75s 全过、`--rendertest` 28 组 0 超宽。模拟器 API 30 上经 Android netd DNS 解析主机名访问远程库并播放已验证（10.0.2.2.nip.io）；真实手机 Termux 的音频输出与 Tailscale MagicDNS 仍待验证。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）；真实 TUI 首帧（`rust/scripts/bench-firstframe.py`，ConPTY 140x40，暖 meta-cache 5 次中位）Node 83.0ms / Rust 22.1ms，无缓存首启 Node 104.0ms / Rust 137.8ms。断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。一次性配置写入失败（写盘失败时退出码 1、不打印成功提示）为 Node 与 Rust 同步修复，并各有回归测试。
 
 ```powershell
 cd rust

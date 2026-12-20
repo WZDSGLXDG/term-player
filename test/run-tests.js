@@ -1439,6 +1439,34 @@ console.log('\n== 列表按文件夹分组 ==');
     ok(surface(require('../lib/eq')).includes('filterFor'), 'eq.js 导出 filterFor');
   }
 
+  console.log('\n== 一次性配置写入：写盘失败不能谎报成功 ==');
+  {
+    // 复制一份 player.js + lib 到临时目录，放一个读坏的 config.json 再跑子进程：
+    // 绝不碰仓库里真实的 config.json。
+    const cp = require('child_process');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-cli-'));
+    fs.copyFileSync(path.join(__dirname, '..', 'player.js'), path.join(root, 'player.js'));
+    fs.cpSync(path.join(__dirname, '..', 'lib'), path.join(root, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'music'), { recursive: true });
+    const broken = path.join(root, 'config.json');
+    const run = (args) => {
+      fs.writeFileSync(broken, '{坏配置', 'utf8');
+      const r = cp.spawnSync(process.execPath, [path.join(root, 'player.js'), ...args], { encoding: 'utf8' });
+      return { code: r.status, out: String(r.stdout || '') + String(r.stderr || ''), cfg: fs.readFileSync(broken, 'utf8') };
+    };
+    const a = run(['--set-dir', path.join(root, 'music')]);
+    eq(a.code, 1, '--set-dir 写盘失败退出码 1');
+    eq(a.cfg, '{坏配置', '--set-dir 写盘失败不覆盖原配置');
+    ok(!a.out.includes('默认音乐目录已设为'), '--set-dir 写盘失败不打印成功提示');
+    const b = run(['--set-remote', 'http://example.test', '--remote-token', 't']);
+    eq(b.code, 1, '--set-remote 写盘失败退出码 1');
+    ok(!b.out.includes('远程库已设为'), '--set-remote 写盘失败不打印成功提示');
+    const c = run(['--forget']);
+    eq(c.code, 1, '--forget 写盘失败退出码 1');
+    ok(!c.out.includes('已忘掉上次播放进度'), '--forget 写盘失败不打印成功提示');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
   console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);
   if (fail) { for (const f of failures) console.log('  - ' + f); process.exit(1); }
   process.exit(0);
