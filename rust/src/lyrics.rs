@@ -627,4 +627,67 @@ mod tests {
         let m2 = match_song(&s, &[item]).unwrap();
         assert_eq!(m2.score, 90);
     }
+
+    #[test]
+    fn build_index_reuses_unchanged_and_drops_deleted() {
+        let dir = std::env::temp_dir().join(format!(
+            "tp-rs-lrc-inc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.lrc"), "[00:00.00]A\n").unwrap();
+        std::fs::write(dir.join("b.lrc"), "[00:00.00]B\n").unwrap();
+        std::fs::write(dir.join("c.lrc"), "[00:00.00]C\n").unwrap();
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        let mut cache = LyricsCache::new();
+
+        // 首次：全部解析
+        assert_eq!(cache.build_index(&dirs, false).len(), 3);
+        let st = cache.stats();
+        assert_eq!((st.files, st.parsed, st.reused), (3, 3, 0));
+
+        // 再跑一次没改动 → 零解析
+        assert_eq!(cache.build_index(&dirs, false).len(), 3);
+        let st = cache.stats();
+        assert_eq!((st.parsed, st.reused), (0, 3), "没改动应全部复用");
+
+        // 改一个（长度也变，避免 mtime 粒度误判）：只解析那 1 个，新内容生效
+        std::fs::write(dir.join("b.lrc"), "[00:00.00]B改过\n[00:05.00]第二行\n").unwrap();
+        let idx = cache.build_index(&dirs, false);
+        let st = cache.stats();
+        assert_eq!((st.parsed, st.reused), (1, 2));
+        let changed = idx.iter().find(|i| i.stem == "b").unwrap();
+        assert_eq!(changed.line_count, 2);
+
+        // 删一个：索引和缓存一起缩
+        std::fs::remove_file(dir.join("c.lrc")).unwrap();
+        assert_eq!(cache.build_index(&dirs, false).len(), 2);
+        let st = cache.stats();
+        assert_eq!((st.files, st.reused), (2, 2), "已删文件不再计统计");
+
+        // force：全部重解析
+        assert_eq!(cache.build_index(&dirs, true).len(), 2);
+        let st = cache.stats();
+        assert_eq!((st.parsed, st.reused), (2, 0));
+
+        // 只有头部、没有正文的 lrc 记负缓存：不进索引、下次不重复解析但仍算复用
+        std::fs::write(dir.join("d.lrc"), "[ti:只有标题]\n").unwrap();
+        assert_eq!(cache.build_index(&dirs, false).len(), 2);
+        let st = cache.stats();
+        assert_eq!(
+            (st.files, st.parsed, st.reused),
+            (3, 0, 2),
+            "空结果不计数 parsed，但写负缓存"
+        );
+        assert_eq!(cache.build_index(&dirs, false).len(), 2);
+        let st = cache.stats();
+        assert_eq!((st.parsed, st.reused), (0, 3));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

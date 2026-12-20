@@ -4,7 +4,7 @@ Node 基线：`test/run-tests.js`（2026-12-20，431 通过 / 0 失败，31 个�
 状态：✅ 有对应自动测试（快照/单测/集成）；🟡 行为已移植，自动覆盖部分条目或由 golden 帧/自检/手测间接覆盖；⬜ 尚未自动化。
 条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 431）。
 
-Rust 侧自动测试共 79 项（`cargo test`）：55 lib 单测 + 9 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
+Rust 侧自动测试共 84 项（`cargo test`）：56 lib 单测 + 13 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
 另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（约 6.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
 
 | # | Node 断言块（条数） | Rust 覆盖 | 状态 |
@@ -14,15 +14,15 @@ Rust 侧自动测试共 79 项（`cargo test`）：55 lib 单测 + 9 `tests/app_
 | 3 | 路径规范化（3） | `paths.rs`: `resolve_is_lexical_and_absolute`、`key_normalizes_case_on_windows`、`relative_descendant` | ✅ |
 | 4 | 库扫描（2） | `library.rs`: `audio_extensions`、`zh_paths_sorted_like_node` | ✅ |
 | 5 | 按键行为（11） | `tests/app_behaviour.rs` 导航/搜索/分类/模式/音量/EQ/切换；`--selftest` 播放控制 | 🟡 |
-| 6 | 搜索过滤（6） | `app_behaviour::search_input_filters_and_clears`、`apply_filter` 移植 | 🟡 |
+| 6 | 搜索过滤（6） | `app_behaviour::search_input_filters_and_clears`（输入/退格/Enter/Esc/艺人专辑搜索）、`apply_filter` 移植 | ✅ |
 | 7 | 歌词时序（6） | `lyrics.rs`: `parse_multi_timestamp_and_offset`；`render.rs`: `lrc_index_binary_search` | ✅ |
 | 8 | 歌词头部噪音（10） | `lyrics.rs`: `parse_basic_with_header_noise`、`norm_strips_numbers_and_brackets` | ✅ |
 | 9 | 歌词匹配（3） | `lyrics.rs`: `match_exact_and_fuzzy`、`keys_of_title_artist`；自检命中 score=100 | ✅ |
-| 10 | 刷新后光标位置（12） | `render.rs`: `draw_frame_full_and_diff`、`clip_visible_*`、`pad_visible_*`；golden 27 帧 | 🟡 |
+| 10 | 刷新后光标位置（12） | `app_behaviour::rescan_keeps_cursor_and_does_not_drop_playing_remote_song`（光标跟歌/没变早退/元数据保留/不误停远程歌）；`render.rs` 裁剪与 golden 27 帧 | ✅ |
 | 11 | 分类切换（17） | `app_behaviour::dir_filter_cycles_and_shows_only_direct_children`、`library::dirs_have_ancestors_and_direct_counts`、`numeric_sorting` | 🟡 |
-| 12 | 播放模式（20） | `app_behaviour::play_modes_cycle_and_shuffle_deck_keeps_current_last`；`--selftest` | 🟡 |
+| 12 | 播放模式（20） | `app_behaviour::play_modes_cycle_and_shuffle_deck_keeps_current_last`、`shuffle_stays_valid_over_many_picks_and_help_reflects_mode`（40 次洗牌合法性/不原地打转/连续自播 ≤1/提示条 m 项）；`--selftest` | 🟡 |
 | 13 | 远程库 song 形状（11） | `remote.rs::to_song_builds_urls`；`tests/remote_http.rs`（真实 HTTP 往返：递归 `/api/list`、rel_dir/base/ext/size、`mp3=1&br=&t=` 与歌词 URL、compare_zh 排序）；`app.rs` 远程字段移植 | 🟡 |
-| 14 | 本地库 / 远程库切换（14） | `app_behaviour::switch_lib_moves_between_local_and_remote` | 🟡 |
+| 14 | 本地库 / 远程库切换（14） | `app_behaviour::switch_lib_moves_between_local_and_remote`、`switch_lib_updates_dirs_labels_and_help`（分类树/标题「♪ 远程库」/根节点/help r） | ✅ |
 | 15 | 元数据磁盘缓存（17） | `probe.rs`: `disk_cache_roundtrip_and_evict`、`parse_probe_json_extracts_meta` | 🟡 |
 | 16 | 切歌并发（5） | `tests/args_and_keys.rs::stale_load_result_is_ignored`：旧的迟到载入（成功/失败）不会复位 loading 或报错；`--selftest` 覆盖单路 | 🟡 |
 | 17 | 远程歌的载入超时（2） | `tests/args_and_keys.rs::load_timeout_remote_30s_local_4s`（远程 30000 / 本地 4000）；`--selftest` 实测本地超时链路 | ✅ |
@@ -31,7 +31,7 @@ Rust 侧自动测试共 79 项（`cargo test`）：55 lib 单测 + 9 `tests/app_
 | 20 | 记忆播放进度（23） | `config.rs`: `resume_rules`、`play_state_record_rules`；`app_behaviour::save_play_state_writes_resume_point_and_eq` | ✅ |
 | 21 | 进度条（6） | `render.rs`: `progress_bar_width_and_pulse`、`progress_line_adapts_to_width`、`progress_line_shows_raw_pos_and_pct_like_node` | ✅ |
 | 22 | 歌词高亮（只高亮当前句）（6） | `render.rs::lrc_index_binary_search`；golden `lyrics*` 帧 | 🟡 |
-| 23 | 歌词索引延迟加载（4） | `src/app.rs` 延迟建索引；golden `list-loading`、`lyrics-loading`；无独立单测 | 🟡 |
+| 23 | 歌词索引延迟加载（4） | `app_behaviour::lyrics_index_builds_lazily_after_first_frame`（未建好显示「歌词加载中…」、不误报找不到、建完命中歌词）；golden `list-loading`、`lyrics-loading` | ✅ |
 | 24 | 远程库没有歌词时别说「没有找到歌词文件」（3） | golden `remote-nolrc`；`render.rs` | 🟡 |
 | 25 | 渲染宽度（14） | `render.rs` 三组宽度循环（120/100/84/80/76/70/60/40/20 × 30/24/20/18/10）+ `--rendertest` 矩阵 + golden 帧 | ✅ |
 | 26 | 窄屏、长目录名与空列表（回归）（3） | `render.rs::tree_layout_and_selection`、`lyric_view_empty_states`；golden `list__40x20` 等 | ✅ |
@@ -39,13 +39,13 @@ Rust 侧自动测试共 79 项（`cargo test`）：55 lib 单测 + 9 `tests/app_
 | 28 | 渲染宽度：84 列（2） | 宽度循环已含 84 列；`--rendertest` 可另行指定 | ✅ |
 | 29 | 分类树（25） | `render.rs`: `tree_layout_and_selection`、`root_bucket_shows_root_dir_label_without_filter`；golden 列表帧 | 🟡 |
 | 30 | 列表按文件夹分组（16） | golden 列表帧、`render.rs` 测试；`--rendertest` | 🟡 |
-| 31 | 歌词索引增量重建（14） | `lyrics.rs` 索引复用逻辑；`--selftest` 打印「复用 1 个 / 重解析 0 个」 | 🟡 |
+| 31 | 歌词索引增量重建（14） | `lyrics::tests::build_index_reuses_unchanged_and_drops_deleted`（首次全解析/没改零解析/改一只解析 1/删文件缩缓存/force 全解析/空结果负缓存）；`--selftest` 复用统计 | ✅ |
 | 32 | 均衡器（10 段 + 前置/低音/高音/限幅）与 100% 以上音量（33） | `eq.rs`: `filter_independent_limiter`、`filter_order_matches_node`、`clamp_rounding`、`items_have_14_entries`；`app_behaviour::eq_panel_keys_adjust_and_toggle`、`volume_keys_step_*` | ✅ |
 | 33 | 均衡器面板的渲染（13） | `render.rs`: `eq_panel_renders_and_scrolls`、`eq_panel_header_ansi_matches_node`；golden `eq-*` | ✅ |
 
 ## 还需补齐的自动化（对应上表 ⬜/🟡 重点）
 
-1. 分类切换/播放模式的逐条断言可继续从 Node 测试对搬（`app_behaviour.rs` 已有基本覆盖）。
+1. 分类切换/播放模式/按键行为的剩余逐条断言可继续从 Node 测试对搬（`app_behaviour.rs` 已有基本覆盖，且已补光标跟歌、洗牌 40 次、切库渲染等）。
 2. 远程库：`tests/remote_http.rs` 已用本地 HTTP stub 覆盖 `/api/list` 递归、坏 token 401、`/api/lyrics` 200/404/500；另外 `examples/remote_e2e.rs` 对真实 share-music 跑通（221 首，约 190–230 ms，歌词能取到）。`/media` 字节流由 mpv 拉取，目前没有 Rust 侧直接校验。
 3. 切歌并发目前用 `apply_load_result(gen)` 守卫测试模拟迟到结果；如需逐条对齐 Node 的慢/快后端桩，可给 `App` 抽一层后端 trait。
 

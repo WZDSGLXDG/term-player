@@ -471,3 +471,193 @@ fn save_play_state_writes_resume_point_and_eq() {
     assert_eq!(v["volume"], 90);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rescan_keeps_cursor_and_does_not_drop_playing_remote_song() {
+    let dir = tmp("cursor");
+    let music = dir.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::write(music.join("a.mp3"), b"a").unwrap();
+    std::fs::write(music.join("b.mp3"), b"b").unwrap();
+    std::fs::write(music.join("c.mp3"), b"c").unwrap();
+    let cfg = ConfigStore::new(dir.join("config.json"));
+    let mut app = App::new(Opts::default(), cfg);
+    app.cfg.set_persist(false);
+    app.opts.dir = Some(music.to_string_lossy().into_owned());
+    assert!(app.rescan(false));
+    assert_eq!(app.state.view.len(), 3);
+
+    // 光标停在最后一首、播放的是第一首：刷新（文件变化）后光标跟着「那首歌」走，不被拉回播放位置
+    app.state.playing = Some(app.state.view[0].clone());
+    app.state.sel = app.state.view.len() - 1;
+    let target = app.state.view[app.state.sel].path.clone();
+    let playing_path = app.state.playing.as_ref().unwrap().path.clone();
+    std::fs::write(music.join("d.mp3"), b"d").unwrap();
+    assert!(app.rescan(true));
+    assert_eq!(
+        app.state.view[app.state.sel].path, target,
+        "光标留在原来那首"
+    );
+    assert_eq!(
+        app.state.playing.as_ref().unwrap().path,
+        playing_path,
+        "刷新不影响正在播放的那首"
+    );
+
+    // 没变化 → 早退，已探测的元数据不丢
+    app.update_song(&target, |s| {
+        s.meta = Some(meta(r#"{"ok":true,"title":"已探测"}"#))
+    });
+    assert!(!app.rescan(true), "曲库没变 → rescan 返回 false");
+    let kept = app
+        .state
+        .local_songs
+        .iter()
+        .find(|s| s.path == target)
+        .unwrap();
+    assert_eq!(kept.meta.as_ref().unwrap().title, "已探测");
+
+    // 本地文件变了，但正在播的是远程库的歌：不能被当成「当前歌曲已被移除」
+    let mut remote = song("remote:/x.mp3", "中V");
+    remote.url = Some("http://h/media?path=x.mp3&t=t".into());
+    app.state.remote_songs = vec![remote.clone()];
+    app.state.lib = "local".into();
+    app.state.playing = Some(remote.clone());
+    std::fs::write(music.join("e.mp3"), b"e").unwrap();
+    assert!(app.rescan(true));
+    assert_eq!(
+        app.state.playing.as_ref().map(|s| s.path.clone()),
+        Some(remote.path.clone()),
+        "本地 rescan 不应误停正在播的远程歌"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn switch_lib_updates_dirs_labels_and_help() {
+    let sleep_name = dir_parts(&["中V", "眠"]);
+    let local = vec![song("/m/本地A.mp3", "流行"), song("/m/本地B.mp3", "流行")];
+    let mut r1 = song("/m/甲.flac", "中V");
+    r1.url = Some("http://h/media?path=a&mp3=1&t=t".into());
+    let mut r2 = song("/m/乙.flac", &sleep_name);
+    r2.url = Some("http://h/media?path=b&mp3=1&t=t".into());
+    let mut app = app_with("switch-ui", local);
+    app.state.remote_songs = vec![r1, r2];
+    app.state.view_mode = "list".into();
+    assert_eq!(app.state.lib, "local");
+    assert!(app.state.dirs.iter().any(|d| d.name == "流行"));
+
+    send(&mut app, "r");
+    assert_eq!(app.state.lib, "remote");
+    assert_eq!(app.state.songs.len(), 2);
+    assert!(app.state.dirs.iter().any(|d| d.name == "中V"));
+    assert!(app.state.dirs.iter().any(|d| d.name == sleep_name));
+    assert!(
+        app.help_items()
+            .iter()
+            .any(|(k, d)| k == "r" && d == "本地"),
+        "远程库里提示 r 回本地"
+    );
+
+    // 标题与分类树根节点都要写「远程库」，不能还写本地目录名
+    let frame = tp::render::render_lines(&app.state, None, &app.opts, 90, 24, 0);
+    let lines: Vec<String> = frame.lines.iter().map(|l| tp::ui::strip_ansi(l)).collect();
+    assert!(lines.iter().any(|l| l.contains("♪ 远程库")));
+    assert!(lines.iter().any(|l| l.contains("远程库 2")));
+
+    send(&mut app, "r");
+    assert_eq!(app.state.lib, "local");
+    assert!(app.state.dirs.iter().any(|d| d.name == "流行"));
+    assert!(!app.state.dirs.iter().any(|d| d.name == "中V"));
+}
+
+#[test]
+fn lyrics_index_builds_lazily_after_first_frame() {
+    let dir = tmp("lazy");
+    let music = dir.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::write(music.join("a.mp3"), b"a").unwrap();
+    std::fs::write(music.join("a.lrc"), "[00:00.00]第一句\n[00:05.00]第二句\n").unwrap();
+    let cfg = ConfigStore::new(dir.join("config.json"));
+    let mut app = App::new(Opts::default(), cfg);
+    app.cfg.set_persist(false);
+    app.opts.dir = Some(music.to_string_lossy().into_owned());
+    app.lrc_dirs = vec![music.to_string_lossy().into_owned()];
+    assert!(app.state.lyrics_ready, "默认 ready=true（测试/无目录场景）");
+    app.rescan(false);
+    app.state.playing = Some(app.state.view[0].clone());
+    app.state.lyrics_ready = false;
+    app.state.lrc = None;
+    assert!(app.state.lyrics_index.is_empty());
+
+    let text = |app: &App, mode: &str| -> String {
+        let mut st = app.state.clone();
+        st.view_mode = mode.into();
+        let frame = tp::render::render_lines(&st, None, &app.opts, 100, 24, 0);
+        frame
+            .lines
+            .iter()
+            .map(|l| tp::ui::strip_ansi(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let list_txt = text(&app, "list");
+    let lyric_txt = text(&app, "lyrics");
+    assert!(
+        list_txt.contains("歌词加载中…"),
+        "索引没建好时列表右栏提示加载中"
+    );
+    assert!(lyric_txt.contains("歌词加载中…"));
+    assert!(
+        !lyric_txt.contains("没有找到歌词文件"),
+        "加载中不误报找不到"
+    );
+
+    app.rebuild_lyrics_index();
+    assert!(app.state.lyrics_ready);
+    assert_eq!(app.state.lyrics_index.len(), 1);
+    app.load_lyrics_for(&app.state.playing.clone().unwrap());
+    assert_eq!(app.state.lrc.as_ref().unwrap().lines.len(), 2);
+    assert!(!text(&app, "lyrics").contains("歌词加载中…"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shuffle_stays_valid_over_many_picks_and_help_reflects_mode() {
+    let songs: Vec<Song> = (0..5).map(|i| song(&format!("/m/{}.mp3", i), "")).collect();
+    let mut app = app_with("shuffle", songs);
+    app.state.play_mode = "shuffle".into();
+    app.state.playing = Some(app.state.view[2].clone());
+    app.state.shuffle_deck.clear();
+    let mut picks = Vec::new();
+    for _ in 0..40 {
+        picks.push(app.next_index(1, true));
+    }
+    assert!(
+        picks.iter().all(|&k| (0..5).contains(&k)),
+        "40 次取到的下标都合法: {:?}",
+        picks
+    );
+    let distinct: std::collections::HashSet<i32> = picks.iter().copied().collect();
+    assert!(distinct.len() >= 3, "随机确实会换歌: {:?}", picks);
+    let mut same = 0;
+    for w in picks.windows(2) {
+        if w[0] == 2 && w[1] == 2 {
+            same += 1;
+        }
+    }
+    assert!(same <= 1, "连续重播自己最多 1 次，实际 {}", same);
+
+    app.state.play_mode = "shuffle".into();
+    assert!(
+        app.help_items()
+            .iter()
+            .any(|(k, d)| k == "m" && d == "随机"),
+        "提示条 m 项显示当前模式"
+    );
+    app.state.play_mode = "one".into();
+    assert!(app
+        .help_items()
+        .iter()
+        .any(|(k, d)| k == "m" && d == "单曲"));
+}
