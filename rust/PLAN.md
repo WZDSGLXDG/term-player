@@ -1,6 +1,6 @@
 # term-player Rust 重写整体计划
 
-> 状态：M0–M3 已实现并通过验证；M4 硬化/性能/文档已完成（含真实 TUI 首帧对比），Linux（WSL）原生构建与自检已通过，Android 模拟器（API 24 `tp24` / API 30 `tp30`）的 Termux 用户态交叉构建产物与原生构建均已验证，Termux 真机与切换 `tp` 待做（2026-12-20）。
+> 状态：M0–M3 已实现并通过验证；M4 硬化/性能/文档已完成（含真实 TUI 首帧对比），Linux（WSL）原生构建与自检已通过，Android 模拟器（API 24 `tp24` / API 30 `tp30`）的 Termux 用户态交叉构建产物与原生构建均已验证，Termux 真机与切换 `tp` 待做（2026-12-20）；Android 模拟器 netd DNS 主机名远程访问已验证。
 > 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`，Node 版原样保留。
 
 ## 1. 已确认的决策
@@ -163,4 +163,5 @@ rust/
 - Termux 用户态模拟验证（2026-12-20，WSL + proot + qemu-aarch64-static + Termux bootstrap aarch64）：在 API 24 rootfs 的 `$PREFIX` 里 `apt install mpv ffmpeg`（mpv 0.42.0、ffmpeg 9.1；bootstrap 的 DNS：`$PREFIX/etc/resolv.conf`=WSL DNS 192.168.144.1，hosts 精简为 localhost + star 一行后 bionic 能解析 100.79.107.83）后，Android NDK 产物 `tp`（6,187,408 B）`--selftest --ao null` 全过（12.66–14.57 s：扫描/元数据/歌词/mpv 播放/seek/暂停/倍速/暂停载入/文件监视）；`--rendertest` 28 组尺寸 0 超宽；PTY TUI：本地 1 首 → `r` 切远程库 221 首（纯音乐 12 / 其他 9 / 日V 19 / 中V 138）→ Enter 远程播放 00:03/03:01 → `q` 退出 0。仅 `--ao null`；真实 Termux 的 aaudio/opensles 音频输出、netd DNS 与真机待验证。
 - Android 模拟器实跑验证（2026-12-20，Android Studio Emulator 37.4.4 + WHPX，AVD `tp24`，API 24 x86_64 default 镜像）：`build-android.ps1 -Arch x86_64` 交叉构建 `x86_64-linux-android` 产物（6,785,528 B）；模拟器内 Termux x86_64 .deb（138 个：mpv 0.42.0 / ffmpeg 9.1）解包到 `/data/data/com.termux/files/usr` 后：`--selftest --ao null` 全过（1 首本地 mp3，6.79–6.82 s）、`--rendertest` 28 组尺寸 0 超宽；PTY 140x40 TUI：本地 1 首 → `r` 切远程库 221 首（`http://10.0.2.2:8777`）→ Enter 远程播放 00:03/03:01 成功、`q` 退出码 0。限制：API 24 镜像里 Android 音频输出（aaudio/opensles/audiotrack/pulse）均不可用（ALSA 需 root + `.asoundrc` 的 `hw:0,0`，属模拟器专有、不进产品），用 `--ao null`。Windows `adb.exe shell -tt` 管道 stdin 有假象：单个 `\r` 会挂到下一字节才发出（CRT 文本模式 lookahead），曾因此误判「q 无响应」；`TP_DEBUG_LOG` 打点确认 flush 后 `q` 事件 7 ms 内完成退出，WSL 原生对照载入期间按 q 0.01 s 退出。
 - Android 模拟器音频 AO 验证（2026-12-20，Android 11 / API 30 x86_64 default 镜像，AVD `tp30`，3072 MB + 4 核，WHPX）：默认 AO 列表实跑可用——`AO: [aaudio] 44100Hz stereo 2ch float`，`--ao=opensles` 也能初始化（`AO: [opensles] 44100Hz stereo 2ch float`）；`--selftest` 不传 `--ao`（走默认 `aaudio,opensles,audiotrack,pulse`）全过（6.94 s）；PTY 140x40 TUI：本地 1 首 → `r` 远程库 221 首 → Enter 远程播放（03:01）→ `q` 退出码 0。真机 Termux 的音频输出与 netd DNS 仍待验证。
+- Android 模拟器 netd DNS 实测（2026-12-20 API 30 `tp30`）：外部主机名 `10.0.2.2.nip.io` 经系统 DNS 解析到宿主 10.0.2.2，原生构建 `tp --set-remote http://10.0.2.2.nip.io:8777 --remote-token <token>` 后 TUI 远程库 221 首、播放到 00:24/03:01、`q` 退出 0；真实手机 Tailscale MagicDNS 仍待验证。
 - 待办：Termux 真机（把 `tp` 拷到手机运行；或 Termux 内原生 `pkg install rust clang mpv ffmpeg` 后构建；待实机验证）；连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
