@@ -573,6 +573,10 @@ pub struct App {
     pub pending_lyrics: Vec<PendingLyric>,
     pub last_meta_kick: u64,
     pub last_idle_render: u64,
+    /// 本次载入开始时刻（ms）；0 表示当前不在载入（测试里手动置 loading 时不会误触发提示）。
+    pub load_started_ms: u64,
+    /// 下一次刷新「正在载入…已等 Ns」提示的时刻（ms）。
+    pub load_note_at: u64,
     pub render_error_logged: bool,
     pub lyrics_building: bool,
     pub tui_active: bool,
@@ -609,6 +613,8 @@ impl App {
             pending_lyrics: Vec::new(),
             last_meta_kick: 0,
             last_idle_render: 0,
+            load_started_ms: 0,
+            load_note_at: 0,
             render_error_logged: false,
             lyrics_building: false,
             tui_active: false,
@@ -1165,6 +1171,7 @@ impl App {
 
     // ---------------- 播放 ----------------
     /// 载入超时：远程歌首播要等 share-music 转码，给 30 s；本地歌 4 s 快速失败。
+    /// 远程单次超时不算最终失败：`backend::load` 会在同一代内自动重发 loadfile 重试（最多 3 次）。
     pub fn load_timeout_ms(song: &Song) -> u64 {
         if song.url.is_some() {
             30000
@@ -1193,6 +1200,8 @@ impl App {
         let mut song = song_in;
         self.state.playing = Some(song.clone());
         self.state.loading = true;
+        self.load_started_ms = now_ms();
+        self.load_note_at = 0;
         self.state.lrc = None;
         self.state.dirty = true;
         if song.meta.is_none() && song.url.is_none() {
@@ -1232,6 +1241,7 @@ impl App {
             None => {
                 if gen == self.load_seq {
                     self.state.loading = false;
+                    self.load_started_ms = 0;
                 }
                 return;
             }
@@ -1275,6 +1285,11 @@ impl App {
             }
             let msg: String = why.chars().take(140).collect();
             self.say(&format!("播放失败：{}", msg), 8000);
+        } else if self.state.message.starts_with("正在载入…已等") {
+            // 载入成功后别让「已等 Ns」再挂着
+            self.state.message.clear();
+            self.state.message_at = 0;
+            self.state.dirty = true;
         }
     }
 
@@ -1290,6 +1305,21 @@ impl App {
             Err(TryRecvError::Disconnected) => {
                 self.pending_load = None;
             }
+        }
+    }
+
+    /// 载入耗时提示：远程首播要等转码/建连，超过 3 秒还没好就每秒把顶栏提示更新成
+    /// 「正在载入…已等 Ns」，让慢载入看起来是在等而不是卡住。
+    /// 只对经 `play_song` 发起的载入生效（`load_started_ms > 0`），测试里手动置 loading 不会误触发。
+    pub fn update_load_note(&mut self, now: u64) {
+        if !self.state.loading || self.load_started_ms == 0 {
+            return;
+        }
+        let elapsed = now.saturating_sub(self.load_started_ms);
+        if elapsed >= 3000 && now >= self.load_note_at {
+            let note = format!("正在载入…已等 {}s", elapsed / 1000);
+            self.say(&note, 1300);
+            self.load_note_at = now + 1000;
         }
     }
 
@@ -1817,6 +1847,8 @@ impl App {
         self.poll_remote();
         self.poll_lyrics();
 
+        self.update_load_note(now);
+
         let playing = self
             .backend
             .as_ref()
@@ -1825,10 +1857,11 @@ impl App {
         let msg_alive = !self.state.message.is_empty() && now < self.state.message_at;
         if self.state.dirty
             || playing
+            || self.state.loading
             || msg_alive
             || now.saturating_sub(self.last_idle_render) > 1000
         {
-            if !self.state.dirty && !playing && !msg_alive {
+            if !self.state.dirty && !playing && !self.state.loading && !msg_alive {
                 self.last_idle_render = now;
             }
             self.render_frame(now);

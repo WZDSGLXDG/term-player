@@ -656,38 +656,67 @@ impl MpvBackend {
         if gen != self.shared.lock().unwrap().load_gen {
             return Ok(());
         }
-        // 先挂 file-loaded 监听
-        let (tx, rx) = mpsc::channel::<Result<(), String>>();
-        {
-            let mut s = self.shared.lock().unwrap();
-            s.file_loaded = Some((gen, tx));
-        }
-        let r = self.send(&["loadfile", file, "replace"]);
-        {
+        // 远程流偶发卡顿、首播转码/建连比平时慢时，30 秒等不到 file-loaded 不代表歌坏了：
+        // 同一代内重发 loadfile（换一条新连接；此时服务端转码结果通常已落盘）往往就能接上。
+        // 本地文件不重试，4 秒超时就是真失败。
+        let timeout_ms = if opts.timeout_ms == 0 {
+            4000
+        } else {
+            opts.timeout_ms
+        };
+        let timeout = Duration::from_millis(timeout_ms);
+        let attempts: u32 = if timeout_ms >= 10_000 { 3 } else { 1 };
+        let mut loaded = false;
+        for attempt in 1..=attempts {
+            // 每一轮都重新挂 file-loaded 监听：上一轮超时/失败后旧等待者作废。
+            let (tx, rx) = mpsc::channel::<Result<(), String>>();
+            {
+                let mut s = self.shared.lock().unwrap();
+                if gen != s.load_gen {
+                    return Ok(());
+                }
+                s.file_loaded = Some((gen, tx));
+            }
+            let r = self.send(&["loadfile", file, "replace"]);
             let resp = r?;
             if let Some(err) = resp.get("error").and_then(|e| e.as_str()) {
                 if !err.is_empty() && err != "success" {
                     return Err(format!("loadfile 失败: {}", err));
                 }
             }
-        }
-        if gen != self.shared.lock().unwrap().load_gen {
-            return Ok(());
-        }
-        let timeout = Duration::from_millis(if opts.timeout_ms == 0 {
-            4000
-        } else {
-            opts.timeout_ms
-        });
-        match rx.recv_timeout(timeout) {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(e),
-            Err(_) => {
-                if gen == self.shared.lock().unwrap().load_gen {
-                    return Err("mpv 载入超时".to_string());
-                }
+            if gen != self.shared.lock().unwrap().load_gen {
                 return Ok(());
             }
+            match rx.recv_timeout(timeout) {
+                Ok(Ok(())) => {
+                    loaded = true;
+                    break;
+                }
+                Ok(Err(e)) => {
+                    if attempt >= attempts {
+                        return Err(e);
+                    }
+                    // 偶发打不开（服务端短暂 429 / 网络刚抖了一下）：稍等再试一次
+                    std::thread::sleep(Duration::from_millis(300));
+                    if gen != self.shared.lock().unwrap().load_gen {
+                        return Ok(());
+                    }
+                }
+                Err(_) => {
+                    let mut s = self.shared.lock().unwrap();
+                    if gen != s.load_gen {
+                        return Ok(());
+                    }
+                    s.file_loaded = None;
+                    drop(s);
+                    if attempt >= attempts {
+                        return Err("mpv 载入超时".to_string());
+                    }
+                }
+            }
+        }
+        if !loaded {
+            return Err("mpv 载入超时".to_string());
         }
         if gen != self.shared.lock().unwrap().load_gen {
             return Ok(());

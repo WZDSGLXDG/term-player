@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 
 ## 验证结果（2026-12-20 复测）
 
-- `cargo test`：98 passed / 0 failed（60 lib + 17 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 4 `oneshot_config` + 1 `golden_frames`，golden 含 27 帧）。
+- `cargo test`：99 passed / 0 failed（60 lib + 18 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 4 `oneshot_config` + 1 `golden_frames`，golden 含 27 帧）。
 - 远程 HTTPS 实联（`examples/remote_e2e.rs`，真实 share-music）：扫描 221 首约 190–230 ms，歌词抽样能取到。
 - `cargo clippy --all-targets`：0 警告；`cargo fmt` 通过。
 - `--rendertest` 矩阵（120/100/80/76/70/60/40 × 30/24/20/18 = 28 组）：超宽 0 行。
@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 -NoDocs  
 - Node 测试 438/0 通过（新增 7 条一次性配置写入失败用例；Rust 侧 `tests/oneshot_config.rs` 4 项对应）。
 - 真实 TUI 已在 Windows Terminal + pwsh 7 中实测（键盘操作、列表/歌词视图、退出恢复）。PowerShell 5.1 不再作为支持目标（其控制台不解析 alt-screen 序列）。
 - 终端边界自动化（`rust/scripts/test-terminal.py`，pywinpty ConPTY，临时 `TP_CONFIG_DIR`，不碰真实配置）：非 TTY 启动打印提示并 rc=1、无 alt-screen；TUI 内 Ctrl+C 约 370–397 ms 退出 0 并恢复终端（离备用屏、显示光标、无 panic）；运行中 140x40→100x30 缩放约 0.8 s 内整帧重绘（最大引用行 30、页脚仍在），随后 `q` 退出 0。3/3 连续 4 次稳定通过。
-
+- 远程慢载入与流槽泄漏修复（2026-12-22）：   - share-music 服务端（`server.mjs`）：客户端在等整首转码期间断开时，转码完成后不再 `writeHead`/登记流；`trackStream` 与看门狗也会清掉已经 `destroyed`/`writableEnded` 的流记录。修复前手机 TUI 连按 `n` 快速跳冷歌，`/api/info` 的 `streams` 会从 0 涨到 4 并卡住（实测 20:27 下一首报 `mpv 无法打开该文件`，60 s 空闲看门狗回收后才恢复，与「再按一次 Enter 就能播」吻合）；修复后同样连按 `n` ×10，`streams` 全程 0、转码缓存正常落盘、下一首正常播放。   - Rust `backend::load`：远程载入单次 30 s 等不到 `file-loaded` 不再立刻判失败——同一代内自动重发 `loadfile` 重试，最多 3 次（`timeout_ms >= 10000` 时启用；本地 4 s 仍单次不重试）；`mpv 无法打开该文件` 这类偶发错误也会隔 300 ms 再试。mock 探针验证：首次连接拖 12 s 再成功 → 第 1 次超时（10 s）后立刻换新连接重试，`load -> Ok(())` 共 10.65 s；三次都卡住 → 30.17 s 后 `Err("mpv 载入超时")`。   - 载入耗时提示：`play_song` 记录 `load_started_ms`；`tick` 调 `update_load_note`，载入超过 3 s 后顶栏每秒刷新 `正在载入…已等 Ns`，成功/失败即清；载入期间保持渲染，进度条脉动不再停。`app_behaviour::slow_load_shows_elapsed_note_and_clears_on_success` 覆盖。   - 真机复测（2026-12-22，aarch64 交叉构建 6,189,472 B 推到手机）：远程库冷歌 `僕が夢を捨てて大人になるまで` 载入期间顶栏实拍到 `正在载入…已等 3s`，随后正常播放（00:03 / 03:35）并清掉提示；连按 `n` 快速跳歌后 `streams` 保持 0、下一首正常开播。 
 ## 性能对比（2026-12-20，`D:\glx\Music` 219 首，`rust/scripts/bench.ps1`）
 
 每个场景先预热 1 次，再交替测量 5 次；取中位数。`--rendertest` 是冷启动代理（扫描 + 建歌词索引 + 渲染一帧后退出），不是真实 TUI 首帧计时。

@@ -942,3 +942,47 @@ fn dir_filter_keys_multi_level_order_and_empty_parent_like_node() {
     assert_eq!(app2.state.view.len(), 0, "选空父分类应为 0 首");
     assert!(app2.state.dir_filter.is_some(), "空父分类仍可选");
 }
+
+#[test]
+fn slow_load_shows_elapsed_note_and_clears_on_success() {
+    // 远程首播慢时：3 秒内不打扰；之后每秒刷新「正在载入…已等 Ns」；成功后清掉提示。
+    let mut app = app_with("load-note", vec![song("/m/a.mp3", "")]);
+    assert!(app.state.message.is_empty());
+    // 没走 play_song（load_started_ms == 0）时手动置 loading 不触发提示
+    app.state.loading = true;
+    app.update_load_note(1_000_000);
+    assert!(app.state.message.is_empty(), "未记录开始时刻不应提示");
+    app.state.loading = false;
+
+    app.state.loading = true;
+    app.load_started_ms = 10_000;
+    app.load_note_at = 0;
+    app.update_load_note(12_900);
+    assert!(app.state.message.is_empty(), "3 秒内不提示");
+    app.update_load_note(13_200);
+    assert_eq!(app.state.message, "正在载入…已等 3s");
+    app.update_load_note(13_900);
+    assert_eq!(app.state.message, "正在载入…已等 3s", "每秒最多刷新一次");
+    app.update_load_note(14_300);
+    assert_eq!(app.state.message, "正在载入…已等 4s");
+
+    // 载入成功后提示应被清掉
+    let gen = app.load_seq;
+    app.apply_load_result(gen, Ok(()));
+    assert!(!app.state.loading);
+    assert!(app.state.message.is_empty(), "成功后清掉载入提示");
+
+    // 失败时由错误消息覆盖（并复位 loading）
+    app.state.loading = true;
+    app.load_started_ms = 20_000;
+    app.load_note_at = 0;
+    app.update_load_note(24_500);
+    assert_eq!(app.state.message, "正在载入…已等 4s");
+    app.apply_load_result(gen, Err("mpv 载入超时".to_string()));
+    assert!(!app.state.loading);
+    assert!(
+        app.state.message.contains("播放失败：mpv 载入超时"),
+        "{}",
+        app.state.message
+    );
+}
