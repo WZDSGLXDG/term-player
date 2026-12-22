@@ -4,7 +4,7 @@ Node 基线：`test/run-tests.js`（2026-12-20，438 通过 / 0 失败，32 个�
 状态：✅ 有对应自动测试（快照/单测/集成）；🟡 行为已移植，自动覆盖部分条目或由 golden 帧/自检/手测间接覆盖；⬜ 尚未自动化。
 条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 438）。
 
-Rust 侧自动测试共 99 项（`cargo test`）：60 lib 单测 + 18 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 4 `tests/oneshot_config.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）。
+Rust 侧自动测试共 100 项（`cargo test`，Windows）：61 lib 单测（含 Windows 专属 `backend::tests::job_object_kills_child_when_handle_closes`）+ 18 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 4 `tests/oneshot_config.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）；Linux/WSL 上 Job 测试不计，为 99 项。
 另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（Windows 约 6.8 s；WSL Ubuntu 24.04 原生构建 99/0，真实库 221 首自检约 8.5–8.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
 
 | # | Node 断言块（条数） | Rust 覆盖 | 状态 |
@@ -74,3 +74,5 @@ Rust 侧自动测试共 99 项（`cargo test`）：60 lib 单测 + 18 `tests/app
   - Rust `backend::load` 超时自动重试：远程 `timeout_ms=30000` 时同一代最多 3 次尝试（重发 `loadfile`、每轮重挂 `file_loaded` 等待者；`mpv 无法打开该文件` 等偶发错误隔 300 ms 再试；本地 4 s 仍单次不重试；换歌/退出后旧代立即 `Ok(())` 退出）。mock 探针：首次连接拖 12 s → 10 s 超时后新连接立即响应，`load -> Ok(())` 10.65 s（`state=playing`）；三次都拖 → 30.17 s 后 `Err("mpv 载入超时")`。
   - 载入耗时提示：`play_song` 记 `load_started_ms/load_note_at`，`tick` 调 `update_load_note`：载入超过 3 s 后顶栏每秒刷新 `正在载入…已等 Ns`（1 s 内不重复），成功清掉该提示、失败由 `播放失败：…` 覆盖；`tick` 渲染条件加入 `state.loading`（载入期间进度条脉动持续刷新）。`tests/app_behaviour.rs::slow_load_shows_elapsed_note_and_clears_on_success` 覆盖；总计 `cargo test` 99/0、clippy 0 警告、fmt 通过。
   - 真机复测（2026-12-22，aarch64 交叉构建 6,189,472 B）：远程冷歌 `僕が夢を捨てて大人になるまで` 载入时顶栏实拍到 `正在载入…已等 3s`，载入完成后提示消失、播放 `00:03 / 03:35`；快速跳歌后 `streams` 保持 0。
+
+- 关闭终端后 mpv 孤儿修复（2026-12-22，Rust / Windows）：修复前复现 `CREATE_NEW_CONSOLE` 起 `tp.exe` → `AttachConsole` + `PostMessage(WM_CLOSE)` 关窗 → `tp.exe` 消失而 `mpv.exe`（父 pid 已死）仍存活；修复为 `backend.rs::job` Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）在 `spawn_once` 挂上 mpv、`kill_child` 置 `s.job=None`。修复后新控制台关窗 / 真实 Windows Terminal 关窗 / `Stop-Process -Force` 强杀 tp 均 0 残留 mpv；`--selftest`（222 首）7.07 s 全过且 config 哈希不变；`test-terminal.py` 3/3；新增 Windows 专属回归测试 `backend::tests::job_object_kills_child_when_handle_closes`（`cmd /c ping -n 30` 模拟子进程，关 Job 句柄后 5 s 内退出）；Windows `cargo test` 100/0，WSL 99/0。

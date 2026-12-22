@@ -16,6 +16,106 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Windows Job Object：mpv 子进程挂到「最后一个句柄关闭 → 杀掉全部进程」的作业上。
+/// tp 无论正常退出、panic、被 taskkill，还是终端窗口被直接关闭（系统强杀 tp，不跑 Drop），
+/// 内核都会在 tp 退出时关闭作业句柄并把 mpv 一并终止，后台不会留下孤儿继续播放。
+#[cfg(windows)]
+mod job {
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+
+    #[repr(C)]
+    struct BasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    struct ExtendedLimitInformation {
+        basic: BasicLimitInformation,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(
+            job: Handle,
+            info_class: i32,
+            info: *const c_void,
+            len: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn CloseHandle(object: Handle) -> i32;
+    }
+
+    pub struct Job {
+        handle: Handle,
+    }
+    // 句柄本身可以在线程间移动（线程安全由内核保证）；Job 只负责在 Drop 时关闭句柄。
+    unsafe impl Send for Job {}
+
+    impl Job {
+        pub fn new() -> Option<Job> {
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let mut info: ExtendedLimitInformation = std::mem::zeroed();
+                info.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    handle,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                    &info as *const _ as *const c_void,
+                    std::mem::size_of::<ExtendedLimitInformation>() as u32,
+                );
+                if ok == 0 {
+                    CloseHandle(handle);
+                    return None;
+                }
+                Some(Job { handle })
+            }
+        }
+
+        pub fn assign(&self, process: Handle) -> bool {
+            unsafe { AssignProcessToJobObject(self.handle, process) != 0 }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
     Ended,
@@ -61,6 +161,8 @@ struct Shared {
     ao: String,
     is_android: bool,
     child: Option<Child>,
+    #[cfg(windows)]
+    job: Option<job::Job>,
     writer: Option<Box<dyn Write + Send>>,
     alive: bool,
     disposed: bool,
@@ -148,6 +250,8 @@ impl MpvBackend {
             ao: opts.ao,
             is_android: is_android(),
             child: None,
+            #[cfg(windows)]
+            job: None,
             writer: None,
             alive: false,
             disposed: false,
@@ -344,6 +448,17 @@ impl MpvBackend {
                 .push_back(BackendEvent::Error(format!("spawn 失败: {}", e)));
             format!("spawn 失败: {}", e)
         })?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            // 尽早挂进 Job：从这一刻起 mpv 的命就系在 tp 上（正常/异常/被强杀都一起走）。
+            if let Some(j) = job::Job::new() {
+                if j.assign(child.as_raw_handle()) {
+                    // 旧 job（若有）在这里被替换并关闭，其残留进程一并清理。
+                    self.shared.lock().unwrap().job = Some(j);
+                }
+            }
+        }
         if let Some(mut stderr) = child.stderr.take() {
             let shared = self.shared.clone();
             std::thread::spawn(move || {
@@ -432,6 +547,11 @@ impl MpvBackend {
             if let Some(mut c) = s.child.take() {
                 let _ = c.kill();
                 let _ = c.wait();
+            }
+            #[cfg(windows)]
+            {
+                // 关闭作业句柄：即使还有漏网子进程，也会被内核终止。
+                s.job = None;
             }
             if let Some(w) = s.writer.take() {
                 drop(w);
@@ -1140,5 +1260,41 @@ mod tests {
         assert_eq!(b.volume(), 200.0);
         b.set_volume(50.0);
         assert_eq!(b.volume(), 50.0);
+    }
+
+    /// 关终端 / tp 被强杀时不会跑 Drop 或 cleanup，mpv 全靠 Job Object 的
+    /// KILL_ON_JOB_CLOSE 兜底：句柄一关，作业里的子进程必须被系统终止。
+    #[cfg(windows)]
+    #[test]
+    fn job_object_kills_child_when_handle_closes() {
+        use std::os::windows::io::AsRawHandle;
+
+        // 用一个会存活约 30 秒的子进程模拟 mpv（不依赖真实 mpv / 音频设备）。
+        let mut child = Command::new("cmd")
+            .args(["/c", "ping", "-n", "30", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn child");
+        let job = job::Job::new().expect("create job object");
+        assert!(job.assign(child.as_raw_handle()), "assign child to job");
+        assert!(child.try_wait().unwrap().is_none());
+        drop(job);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut exited = false;
+        while Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !exited {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(exited, "child should die when the job handle closes");
     }
 }
