@@ -1,6 +1,6 @@
 # term-player Rust 重写整体计划
 
-> 状态：M0–M3 已实现并通过验证；M4 硬化/性能/文档已完成（含真实 TUI 首帧对比），Linux（WSL）原生构建与自检已通过，Android 模拟器（API 24 `tp24` / API 30 `tp30`）的 Termux 用户态交叉构建产物与原生构建均已验证，**Termux 真机（Redmi 2311DRK48C，Android 15 arm64-v8a）已验证**（默认 AO selftest、本地 TUI 播放、Tailscale 真 tailnet 远程切库/播放/切歌/暂停/均衡器/退出），仅剩切换 `tp` 待做（2026-12-20）；Android 模拟器 netd DNS 主机名远程访问已验证；2026-12-22 修复远程慢载入（30 s 超时自动重试最多 3 次 + 「正在载入…已等 Ns」提示）与 share-music 流槽泄漏（`streams` 不再卡在 4）。
+> 状态：M0–M3 已实现并通过验证；M4 硬化/性能/文档已完成（含真实 TUI 首帧对比），Linux（WSL）原生构建与自检已通过，Android 模拟器（API 24 `tp24` / API 30 `tp30`）的 Termux 用户态交叉构建产物与原生构建均已验证，**Termux 真机（Redmi 2311DRK48C，Android 15 arm64-v8a）已验证**（默认 AO selftest、本地 TUI 播放、Tailscale 真 tailnet 远程切库/播放/切歌/暂停/均衡器/退出），切换 `tp` 已于 2026-12-22 完成（`tp` → Rust，`tp-node` / `install-tp-node.cmd` 回退 Node）；Android 模拟器 netd DNS 主机名远程访问已验证；2026-12-22 修复远程慢载入（30 s 超时自动重试最多 3 次 + 「正在载入…已等 Ns」提示）与 share-music 流槽泄漏（`streams` 不再卡在 4）。
 > 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`，Node 版原样保留。
 
 ## 1. 已确认的决策
@@ -11,7 +11,7 @@
 | 代码位置 | 同一仓库，新增 `rust/` 子目录 + 开发分支；Node 版保留可对照、可回退 |
 | 平台节奏 | Windows 先跑通，之后补 Termux / Linux |
 | 验收标准 | 功能对齐 + 尽量逐帧对齐现有布局（现有 `--rendertest` 矩阵和帧输出做基准） |
-| 切换方式 | Rust 版稳定后再接替 `tp`；Node 版保留一个版本周期，随时可回退 |
+| 切换方式 | ✅ 2026-12-22 已切换：`tp` → Rust 版（`install-tp.cmd` 绑 `rust\target\release\tp.exe`，并写 `tp-node` 回退）；Node 版保留一个版本周期，随时可回退（`tp-node` / `install-tp-node.cmd`） |
 
 已定默认（有异议随时说）：
 
@@ -105,8 +105,8 @@ rust/
 
 - 终端边界：窗口缩放、Ctrl+C、异常退出恢复终端（panic hook）、非 TTY 行为、PowerShell 5.1/Windows Terminal 实测。自动化：`rust/scripts/test-terminal.py`（pywinpty ConPTY：非 TTY / Ctrl+C / resize 三项，3/3 通过）。
 - 性能对比：冷启动到首帧、常驻内存、CPU；目标首帧 < 100 ms（Node 实测约 140 ms）、RSS < 20 MB（Node 约 70 MB）。
-- 打包：`cargo build --release` 单 exe；`tp.cmd` 保留作回退；更新 README 与交接文档。
-- 验收：连续使用 3 天无回归 → 切换 `tp` 到 Rust；Node 版保留一个版本周期。
+- 打包：`cargo build --release` 单 exe；Node 回退保留为 `tp-node`（`install-tp-node.cmd` 可把 `tp` 切回 `player.js`）；更新 README 与交接文档。
+- 验收：连续使用 3 天无回归 → 切换 `tp` 到 Rust；Node 版保留一个版本周期。**2026-12-22 经用户拍板切换。**
 
 粗估总量 **约 10–15 个工作日**（按里程碑推进，每个里程碑做完停下来实机确认）。
 
@@ -156,7 +156,7 @@ rust/
 - 真实 TUI 首帧（`rust/scripts/bench-firstframe.py`，Windows ConPTY 伪终端 140x40，`D:\glx\Music` 221 首，需要 `pip install pywinpty`）：计时从 spawn 到收到含 `♪` 的帧头。暖 meta-cache（预热 1 次后交替 5 次中位）：Node 83.0 ms / Rust 22.1 ms（setup 首字节 ~6 ms；进备用屏 Node ~78.9 / Rust ~19.9 ms）；清空 meta-cache 后首次各 1 次：Node 104.0 ms / Rust 137.8 ms。暖缓存下达到 <100 ms 目标；无缓存首启因 Rust 同步探测可见行显示真实时长而比 Node 慢，已在 README 记录。
 - Windows 命名管道坑：同步管道上的阻塞读会锁住写（需 PeekNamedPipe 轮询读 + 类型化 JSON 命令）；细节写在 `backend.rs` 注释与经验记录里。
 - 远程播放实测（2026-12-20，`examples/remote_play_e2e.rs`）：对真实 share-music 直接校验 `/media` 字节流（Range 206、`audio/mpeg`、ID3 头、2048 字节）并驱动真实 mpv 播放转码流：载入 187–208 ms，播放 2.5 s 位置 2.50 s、时长 183.5 s，seek 30 s→31.2 s，暂停 0.8 s 漂移 0.000 s，恢复 32.01 s；结论 OK。WSL Ubuntu 24.04 + mpv 0.37 下同样跑通（扫描 467 ms、载入 267 ms、seek/暂停/恢复均 OK）。PARITY 中 `/media` 字节流已由该示例覆盖。
-- 试用与打包：仓库根 `install-tp-rs.cmd` 写 `%USERPROFILE%\.local\bin\tp-rs.cmd` 指向 `rust\target\release\tp.exe`（`tp` 仍是 Node 版）；`rust\scripts\pack-release.ps1` 产出 `dist\term-player-rs-<日期>[-nodocs].zip`（`-NoDocs` 仅 exe+README/LICENSE，`-Build` 先 cargo build）。
+- 试用与打包：仓库根 `install-tp-rs.cmd` 写 `%USERPROFILE%\.local\bin\tp-rs.cmd` 指向 `rust\target\release\tp.exe`（2026-12-22 已切换：`tp` 默认 → Rust，`tp-node` 回退 Node；旧 `install-tp-rs.cmd` 仍只写 `tp-rs.cmd`）；`rust\scripts\pack-release.ps1` 产出 `dist\term-player-rs-<日期>[-nodocs].zip`（`-NoDocs` 仅 exe+README/LICENSE，`-Build` 先 cargo build）。
 - `--rendertest` 真实曲库（221 首）Node/Rust 逐尺寸对照：输出行数与总宽一致、0 超宽；差异仅进度条脉冲（时间相关）与未缓存行时长（Node 只同步 `await` lookahead、其余靠后台 kickMeta 竞态常显 `--:--`；Rust 同步泵干队列显示真实时长）。诊断命令不作逐字节对齐，交互渲染由 golden 27 帧保证；已在 `README.md`/`PARITY.md` 记录为有意差异。
 - Android 交叉构建（2026-12-20，Windows + NDK r27c，API 24）：`cargo check --target aarch64-linux-android`、`cargo build --release --target aarch64-linux-android` 通过，产物 `rust/target/aarch64-linux-android/release/tp` 为 ELF64 AArch64 PIE（6,187,408 B，NEEDED 只有 `libdl.so`/`libc.so`）；`cargo test --no-run --target aarch64-linux-android` 编出全部测试二进制；脚本 `rust/scripts/build-android.ps1`。Android 打包：`rust/scripts/pack-android.ps1` → `dist/term-player-android-arm64-<日期>.zip`（`tp` + README/LICENSE/README-termux.txt）。仅交叉编译通过，未在 Android 设备运行（`adb devices` 无设备）。
 - 无真机 Android 用户态模拟验证（2026-12-20，WSL + qemu-user-static + Android API 24 arm64 bionic rootfs）：`--help` 与 Windows 去 CR 后逐字节一致、`--show-config` 一致、`--rendertest` 28 组 0 超宽、PTY 下 TUI 进备用屏/`l` 切列表/`q` 退出 0。仅覆盖 bionic 用户态渲染与终端控制；mpv/ffprobe 子进程、音频输出、IPC socket、Tailscale 远程、真实 Termux 环境仍未验证（无 aarch64 mpv/音频服务，`--selftest` 未跑）。
@@ -166,4 +166,5 @@ rust/
 - Android 模拟器 netd DNS 实测（2026-12-20 API 30 `tp30`）：外部主机名 `10.0.2.2.nip.io` 经系统 DNS 解析到宿主 10.0.2.2，原生构建 `tp --set-remote http://10.0.2.2.nip.io:8777 --remote-token <token>` 后 TUI 远程库 221 首、播放到 00:24/03:01、`q` 退出 0；真实手机 Tailscale MagicDNS 随后已验证（见下条）。
 - Termux 真机验证（2026-12-20，Redmi 2311DRK48C，Android 15 / API 35，arm64-v8a；Termux 自带 mpv 0.42.0 / ffmpeg 9.1 / rustc 1.100.0 / cargo 1.100.0 / clang 21.1.8）：交叉构建 aarch64 `tp`（b7e8808 代码，6,187,392 B）拷到 `$HOME/tp`：`--selftest` 默认 AO 7.11 s 全过、`--ao null` 6.81 s 全过；TUI 本地库 1 首 → 空格播放 `00:03/03:17`（默认 AO 实际用 `opensles`，`--ao=aaudio` 也可初始化；logcat AudioTrack `[fine]` `mMaxAmplitude 32565` 有非零音频数据）→ `r` 切远程库 221 首 → Enter 播放《独角》`00:05/03:01` → `n` 切《风屿》`00:03/04:06` → 空格暂停 `00:09` → `e` 均衡器面板正常 → `e` 关闭 → `q` 退出回 shell 且无残留 tp/mpv 进程。远程走真实 tailnet：手机 Tailscale Android 登录同 tailnet 并 Connected 后 MagicDNS 解析 `star.tail055963.ts.net` → 100.79.107.83，`curl https://star.tail055963.ts.net:8443/api/info?t=…` 返回 200；`tp` 配 `remoteBase=https://star.tail055963.ts.net:8443`、`remoteBitrate=96` 实跑通过。注意该机原本 Clash Meta 占用 VPN 槽位（star 被解析为 fake-IP 198.18.0.4，https 不通），断开 Clash VPN 并在 Tailscale app 点 Connect 后才通；Termux 默认软键盘隐藏时 `input text` 偶尔不达，改用 `input keyevent`。真机 Termux 内离线原生构建：`sh scripts/termux-build.sh --offline`（rustc 1.100.0 / cargo 1.100.0 / clang 21.1.8）4m08s 通过，产物 6,159,048 B，默认 AO 下 `--selftest` 6.94 s 全过、`--rendertest` 28 组 0 超宽。窄终端（约 40 列）底部快捷键提示条按宽度截断。
 - 远程慢载入与流槽泄漏修复（2026-12-22）：share-music `server.mjs` 在客户端等转码期间断开后不再 writeHead/登记流，trackStream/看门狗清理 destroyed/writableEnded 记录（修前手机连按 n 跳冷歌 streams 卡 4 → 429 / `mpv 无法打开该文件`，60 s 看门狗后才恢复；修后连按 n×10 streams 全程 0、转码缓存落盘、下一首正常播放）。Rust `backend::load` 远程 30 s 超时自动重发 `loadfile` 重试最多 3 次（偶发错误隔 300 ms 再试；本地仍单次），mock 探针：首次拖 12 s → 10 s 超时后新连接 10.65 s 成功；三次全拖 → 30.17 s 报 `mpv 载入超时`。`app.rs` 新增 `load_started_ms/load_note_at`、`update_load_note`：载入超 3 s 后顶栏每秒「正在载入…已等 Ns」，成功清提示，载入期间保持渲染；新增 `app_behaviour::slow_load_shows_elapsed_note_and_clears_on_success`（99/0）。真机 aarch64（6,189,472 B）实拍冷歌载入时 `正在载入…已等 3s` → 正常播放 00:03/03:35；`streams` 全程 0。
-- 待办：连续使用观察后切换 `tp` 到 Rust（Node 版保留一个版本周期）。
+- tp 切换（2026-12-22，用户拍板上线）：`install-tp.cmd` 默认把 `tp` 指向 `rust\target\release\tp.exe` 并写 `tp-node`（Node 回退；Rust 构建不存在时 `tp` 自动退回 `node player.js`）；新增 `install-tp-node.cmd` 一键把 `tp` 改回 Node；`tp-rs` 保留为 Rust 别名（旧 `install-tp-rs.cmd` 只重绑 `tp-rs`）。验收：`cargo build --release` 后 `tp.exe` 5,222,400 B（sha256 8F57C4CD…3C7D21）；`tp --help` / `--show-config` 与 Node 逐字节一致（2045 B / 563 B）；真实库 222 首 `--selftest` 7.08 s 全过、`--rendertest` 28 组 0 超宽、`scripts/test-terminal.py` 3/3；从桌面目录直接 `tp` 进 Rust TUI（约 50 ms 首帧）`q` 退出 0；`tp-node` 正常；`config.json` / `meta-cache.json` 沿用（真实启动只更新 `last` 播放进度）。
+- ✅ 2026-12-22 已切换 `tp` 到 Rust（`install-tp.cmd` → `rust\target\release\tp.exe`；`tp-node` / `install-tp-node.cmd` 回退 Node 版，Node 版保留一个版本周期）。待办：一个版本周期后决定是否清理 Node 回退。

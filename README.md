@@ -106,7 +106,7 @@
    ```
 
    之后双击 `play.cmd`、或者直接 `node player.js` 就能放。
-3. 想随时在终端敲 `tp` 启动：跑一次 `install-tp.cmd`（只写 `%USERPROFILE%\.local\bin\tp.cmd`，不改 PATH、不写注册表）。
+3. 想随时在终端敲 `tp` 启动：跑一次 `install-tp.cmd`。它把 `tp` 绑到本目录的 Rust 构建（`rust\target\release\tp.exe`，需先 `cd rust && cargo build --release`），并写 `tp-node` 作为 Node 回退；还没有 Rust 构建时（例如只拿到 Node 版源码包）自动退回 `node player.js`。只写 `%USERPROFILE%\.local\bin\` 下的几个 `.cmd`，不改 PATH、不写注册表。
 
 打包分发给别人时**不要带 `config.json` 和 `meta-cache.json`**：前者是你的曲库路径与播放进度，后者是本机 ffprobe 缓存。
 
@@ -173,7 +173,7 @@ node player.js --set-remote https://star.tail055963.ts.net:8443 --remote-token <
 
 - 手机要能访问远端：装 Tailscale 的 Android 客户端并登录同一个 tailnet（Termux 的流量会跟着 VPN 走），`ping star` / `curl -sI https://star.tail055963.ts.net:8443/api/info` 能通即可。
 - 只配了远程库时本地列表为空，启动后会自动进远程库（标题写「远程库」）；按 `r` 在本地/远程之间切。
-- `tp` 是 Windows 的 `install-tp.cmd` 装的；Termux 里自己放一个启动器（放 `$PREFIX/bin`，任何目录都能敲）：
+- Windows 上 `tp` 由 `install-tp.cmd` 绑定（2026-12-22 起默认指向 Rust 构建；`tp-node` 是 Node 回退）。Termux 里若跑 Node 版，自己放一个启动器（放 `$PREFIX/bin`，任何目录都能敲）；Rust 版见下面「Rust 版」小节：
   ```sh
   printf '#!/data/data/com.termux/files/usr/bin/bash\nexec node "$HOME/term-player/player.js" "$@"\n' > "$PREFIX/bin/tp"
   chmod +x "$PREFIX/bin/tp"
@@ -474,7 +474,9 @@ Termux:         pkg install mpv
 term-player/
 ├─ player.js          主程序：参数、状态、播放控制、按键、文件监视、主循环
 ├─ play.cmd           双击启动
-├─ install-tp.cmd     把 "tp" 命令绑到当前文件夹（移动/改名后跑一次）
+├─ install-tp.cmd     把 "tp" 绑到当前文件夹的 Rust 构建（无构建则退回 Node）；写 tp-node 回退
+├─ install-tp-node.cmd 回退：把 "tp" 重新绑回 Node 版（player.js）
+├─ install-tp-rs.cmd   旧入口：只把 "tp-rs" 绑到 Rust 构建（tp 现由 install-tp.cmd 管）
 ├─ pack-release.ps1  打一个不含 config / meta-cache 的 zip 到 dist\（给别人用）
 ├─ meta-cache.json    ffprobe 元数据缓存（可删；删了下次重探）
 ├─ config.json        曲库目录 / 播放模式 / 音量 / 倍速 / 视图 / 上次进度（跟着文件夹走）
@@ -513,11 +515,11 @@ tp                      # 新终端里直接可用
 
 实测过三种情况：搬到别的盘、搬到**带空格**的
 `...\my folder\term player`、以及搬回原处——每次 `tp` 都跟着打印新位置的配置（用一个 `marker` 字段验证），
-搬完不重绑则 `tp` 会报找不到 `player.js`，重绑即恢复。
+搬完不重绑则 `tp` 会报找不到 `rust\target\release\tp.exe`（Node 回退 `tp-node` 会报找不到 `player.js`），重绑即恢复。
 
 `config.json` 跟着文件夹走，所以**默认音乐目录和播放模式不会丢**；键表见「记住上次听到哪」
 （`musicDir` / `playMode` / `volume` / `speed` / `viewMode` / `last`）。
-不想要 `tp` 这个命令，删掉 `%USERPROFILE%\.local\bin\tp.cmd` 即可（不改 PATH、不写注册表）。
+不想要这些命令，删掉 `%USERPROFILE%\.local\bin\tp.cmd`（以及可选的 `tp-node.cmd` / `tp-rs.cmd`）即可（不改 PATH、不写注册表）。
 
 **换机器要额外准备**：`mpv.exe`（或用 `--mpv` 指定路径）和 `ffprobe`（PATH 上或 `C:\ffmpeg\bin`）。
 
@@ -573,10 +575,10 @@ node player.js "<你的音乐目录>" --selftest   # 扫描、匹配、播放、
 
 `--selftest` 会真的播放 2 秒（音量 5），并在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。
 
-## Rust 版（`rust-port` 分支，开发中）
+## Rust 版（`rust-port` 分支；2026-12-22 起 `tp` 默认）
 
-Node 版的 Rust 移植在 `rust/` 目录，目标是与 Node 版行为一致、共用 `config.json` 与 `meta-cache.json`，Node 版保留可回退。
-截至 2026-12-20：`cargo test` 99 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI，终端边界自动化（`rust/scripts/test-terminal.py`：非 TTY / Ctrl+C / resize，3/3）连续 4 次通过；WSL Ubuntu 24.04 原生构建与自检/渲染/远程播放也已通过；Android 交叉构建（NDK r27c，`aarch64-linux-android`，`rust/scripts/build-android.ps1`）通过，并在 WSL proot 模拟的 Termux 用户态下跑通 `--selftest --ao null`、`--rendertest` 与远程 TUI 播放；Android API 24 x86_64 模拟器（Termux x86_64 包，`build-android.ps1 -Arch x86_64`）实跑通过 selftest、rendertest 与 TUI 远程播放（`--ao null`）；Android API 30 x86_64 模拟器（`tp30`）实跑默认 AO（`aaudio`/`opensles` 初始化成功）下 selftest 通过、TUI 远程播放并 `q` 退出码 0；同一 API 30 模拟器 Termux 用户态内用 `rust 1.100.1` + `clang 21.1.8` 原生 `cargo build --release -j 1` 通过（`sh rust/scripts/termux-build.sh`，2m19s，6,783,088 B），默认 AO 下 `--selftest` 6.71–6.75s 全过、`--rendertest` 28 组 0 超宽。模拟器 API 30 上经 Android netd DNS 解析主机名访问远程库并播放已验证（10.0.2.2.nip.io）；真实手机 Termux（Redmi 2311DRK48C，Android 15 arm64-v8a）已实跑通过：默认 AO 下 `--selftest`、本地 TUI 播放（AudioTrack 有非零音频数据）、Tailscale Android 连接后 MagicDNS 解析 `star` 并经 tailnet `https://star.tail055963.ts.net:8443` 远程切库/播放/下一首/暂停/均衡器面板/`q` 退出全部正常（见上「Termux 真机验证」条）。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）；真实 TUI 首帧（`rust/scripts/bench-firstframe.py`，ConPTY 140x40，暖 meta-cache 5 次中位）Node 83.0ms / Rust 22.1ms，无缓存首启 Node 104.0ms / Rust 137.8ms。断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。一次性配置写入失败（写盘失败时退出码 1、不打印成功提示）为 Node 与 Rust 同步修复，并各有回归测试。2026-12-22 远程慢载入修复：`share-music` 流槽泄漏（客户端等转码期间断开后 `streams` 卡在 4 → 429 / `mpv 无法打开该文件`）已修；Rust 远程载入 30 s 超时自动重发 `loadfile` 重试最多 3 次，载入超过 3 s 顶栏显示 `正在载入…已等 Ns`（真机实拍通过）。
+Node 版的 Rust 移植在 `rust/` 目录，目标是与 Node 版行为一致、共用 `config.json` 与 `meta-cache.json`。**2026-12-22 起 `tp` 命令默认启动 Rust 版**；Node 版（`player.js` + `lib/`）原样保留，`tp-node`（或 `node player.js` / `play.cmd`）可随时回退。
+截至 2026-12-22：`cargo test` 99 项通过（含 27 帧 golden 逐行对齐 Node），`cargo clippy` 0 警告，`--rendertest` 28 组尺寸 0 超宽，`--selftest` 通过，`--help` 与 `--show-config` 输出与 Node 版逐字节一致；已在 Windows Terminal + pwsh 7 实测 TUI，终端边界自动化（`rust/scripts/test-terminal.py`：非 TTY / Ctrl+C / resize，3/3）连续 4 次通过；WSL Ubuntu 24.04 原生构建与自检/渲染/远程播放也已通过；Android 交叉构建（NDK r27c，`aarch64-linux-android`，`rust/scripts/build-android.ps1`）通过，并在 WSL proot 模拟的 Termux 用户态下跑通 `--selftest --ao null`、`--rendertest` 与远程 TUI 播放；Android API 24 x86_64 模拟器（Termux x86_64 包，`build-android.ps1 -Arch x86_64`）实跑通过 selftest、rendertest 与 TUI 远程播放（`--ao null`）；Android API 30 x86_64 模拟器（`tp30`）实跑默认 AO（`aaudio`/`opensles` 初始化成功）下 selftest 通过、TUI 远程播放并 `q` 退出码 0；同一 API 30 模拟器 Termux 用户态内用 `rust 1.100.1` + `clang 21.1.8` 原生 `cargo build --release -j 1` 通过（`sh rust/scripts/termux-build.sh`，2m19s，6,783,088 B），默认 AO 下 `--selftest` 6.71–6.75s 全过、`--rendertest` 28 组 0 超宽。模拟器 API 30 上经 Android netd DNS 解析主机名访问远程库并播放已验证（10.0.2.2.nip.io）；真实手机 Termux（Redmi 2311DRK48C，Android 15 arm64-v8a）已实跑通过：默认 AO 下 `--selftest`、本地 TUI 播放（AudioTrack 有非零音频数据）、Tailscale Android 连接后 MagicDNS 解析 `star` 并经 tailnet `https://star.tail055963.ts.net:8443` 远程切库/播放/下一首/暂停/均衡器面板/`q` 退出全部正常（见上「Termux 真机验证」条）。性能：`--rendertest 100x30` 中位 75.3ms（Node 136.1ms），峰值 RSS 约 11MB（Node 约 72MB）；真实 TUI 首帧（`rust/scripts/bench-firstframe.py`，ConPTY 140x40，暖 meta-cache 5 次中位）Node 83.0ms / Rust 22.1ms，无缓存首启 Node 104.0ms / Rust 137.8ms。断言对照见 [rust/tests/PARITY.md](rust/tests/PARITY.md)。一次性配置写入失败（写盘失败时退出码 1、不打印成功提示）为 Node 与 Rust 同步修复，并各有回归测试。2026-12-22 远程慢载入修复：`share-music` 流槽泄漏（客户端等转码期间断开后 `streams` 卡在 4 → 429 / `mpv 无法打开该文件`）已修；Rust 远程载入 30 s 超时自动重发 `loadfile` 重试最多 3 次，载入超过 3 s 顶栏显示 `正在载入…已等 Ns`（真机实拍通过）。
 
 ```powershell
 cd rust
@@ -584,7 +586,7 @@ cargo build --release
 .\target\release\tp.exe "<你的音乐目录>"
 ```
 
-想先试用 Rust 版又不想动 `tp`（Node 版）：在仓库根目录运行 `install-tp-rs.cmd`，之后用 `tp-rs` 启动；两个命令互不影响。打包 Rust 版（单 exe + README/LICENSE + 截图）：
+切换 / 重绑命令：在仓库根目录运行 `install-tp.cmd`（`tp` → `rust\target\release\tp.exe`，并写 `tp-node` 回退；Rust 尚未构建时自动退回 Node）。只想让 `tp` 暂时用 Node：直接敲 `tp-node`，或运行 `install-tp-node.cmd` 把 `tp` 改回 `node player.js`；`tp-rs` 仍是 Rust 别名（旧的 `install-tp-rs.cmd` 只重绑 `tp-rs`）。打包 Rust 版（单 exe + README/LICENSE + 截图）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1 [-NoDocs] [-Build]

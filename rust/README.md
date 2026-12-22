@@ -1,4 +1,4 @@
-# term-player Rust 版（开发中，`rust-port` 分支）
+# term-player Rust 版（`rust-port` 分支；2026-12-22 起 `tp` 默认）
 
 Node 版 (`player.js` + `lib/`) 的 Rust 移植，目标行为与界面逐帧对齐，Node 版保持原样可回退。
 
@@ -16,9 +16,9 @@ cargo build --release
 开发时 `target/<profile>/tp.exe` 会向上找到含 `player.js` 的仓库根，找不到则用 exe 所在目录。
 环境变量 `TP_CONFIG_DIR` 可指定配置目录（测试用）。
 
-### 先试用，不动 `tp`
+### 切换 `tp` / 回退 Node（2026-12-22 已切换）
 
-仓库根目录的 `install-tp-rs.cmd` 会把 `tp-rs` 命令绑定到 `rust\target\release\tp.exe`（写入 `%USERPROFILE%\.local\bin\tp-rs.cmd`）；`tp` 仍是 Node 版，互不影响。观察一段时间后再决定切换。
+在仓库根目录运行 `install-tp.cmd`：`tp` 绑定到 `rust\target\release\tp.exe`（同时写 `tp-rs` 别名和 `tp-node` → `node player.js`）。如果 `rust\target\release\tp.exe` 不存在（例如只拿到 Node 版源码包），`tp` 会退回 Node 版。回退：直接用 `tp-node`，或运行 `install-tp-node.cmd` 把 `tp` 重新绑回 `player.js`。旧的 `install-tp-rs.cmd` 仍可用，只写 `tp-rs.cmd`。
 
 ### 打包
 
@@ -99,6 +99,6 @@ RSS 是轮询采样到的 `PeakWorkingSet64`，属于近似值。结果符合 PL
 - Termux 真机验证（2026-12-20，Android 15 / API 35，Redmi 2311DRK48C，arm64-v8a，Termux 自带 mpv 0.42.0 / ffmpeg 9.1 / rustc 1.100.0 / cargo 1.100.0 / clang 21.1.8）：NDK 交叉构建的 aarch64 `tp`（b7e8808 代码，6,187,392 B）拷到 `$HOME/tp` 后，`--selftest`（默认 Android AO 列表）7.11 s 全过、`--ao null` 6.81 s 全过（本地 1 首 mp3：扫描/元数据/歌词/mpv 播放/seek/暂停/倍速/暂停载入/文件监视）。TUI 实跑：本地库 1 首 → 空格播放 `00:03/03:17`；默认 AO 下 mpv 日志 `AO: [opensles] 44100Hz stereo 2ch float`（`--ao=aaudio` 也能 `AO: [aaudio]` 初始化），logcat AudioTrack `[audioTrackData][fine] … mMaxAmplitude 32565`（有非零音频数据、非静音）→ `r` 切远程库 221 首 → Enter 播放《独角》`00:05/03:01` → `n` 切《风屿》`00:03/04:06` → 空格暂停 `00:09` 停住 → `e` 均衡器面板正常渲染 → `e` 关闭 → `q` 退出回 shell 且无残留 tp/mpv 进程。远程走真实 tailnet：手机 Tailscale Android 登录同一 tailnet 并连接后（该机原本 Clash Meta 占用 VPN 槽位，star 解析为 fake-IP 198.18.0.4、https 不通；断开 Clash VPN → Tailscale 点 Connect → Connected），Termux 里 `curl https://star.tail055963.ts.net:8443/api/info?t=…` 返回 200（MagicDNS → 100.79.107.83），`tp` 的 `remoteBase=https://star.tail055963.ts.net:8443`、`remoteBitrate=96` 实跑通过。真机上 Termux 默认软键盘隐藏时 `input text` 偶尔不达，改用 `input keyevent` 发字母键；窄终端（约 40 列）下底部快捷键提示条按宽度截断。此外在真机 Termux 内（自带 rustc 1.100.0 / cargo 1.100.0 / clang 21.1.8，离线 vendor）运行 `sh scripts/termux-build.sh --offline` **4m08s 原生构建通过**（产物 `target/release/tp` 6,159,048 B），原生构建版默认 AO 下 `--selftest` 6.94 s 全过、`--rendertest` 28 组 0 超宽。
 - Android 打包：`powershell -ExecutionPolicy Bypass -File rust\scripts\pack-android.ps1`（`-Build -Ndk <NDK>` 先构建）→ `dist\term-player-android-arm64-<日期>.zip`，内含 `tp`、`README.md`、`LICENSE`、`README-termux.txt`（含 Termux 安装步骤；配置存在 `tp` 同目录或 `TP_CONFIG_DIR`）。
 - 断言对照表里标注 ⬜/🟡 的剩余自动化（`rust/tests/PARITY.md`）。
-- 连续使用观察后，再把 `tp` 命令切换到 Rust 版（Node 版保留一个版本周期）。
+- ✅ 2026-12-22 已把 `tp` 命令切换到 Rust 版（`rust\target\release\tp.exe`；`tp-node` / `install-tp-node.cmd` 回退 Node 版，Node 版保留一个版本周期）。
 - 远程联调示例：`$env:TP_REMOTE_BASE=...; $env:TP_REMOTE_TOKEN=...; cargo run --example remote_e2e`。
 - 远程播放联调示例：`$env:TP_REMOTE_BASE=...; $env:TP_REMOTE_TOKEN=...; $env:TP_AO='null'; cargo run --example remote_play_e2e`（直接校验 `/media` Range/内容类型/ID3 并驱动 mpv 播放/seek/暂停/恢复；`TP_REMOTE_SONG` 可按歌名挑歌，`TP_REMOTE_BITRATE` 默认 96）。
