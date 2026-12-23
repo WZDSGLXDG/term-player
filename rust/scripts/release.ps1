@@ -28,6 +28,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# resolve a relative -NotesFile against the caller's directory before cd-ing to the repo root
+if ($NotesFile) { try { $NotesFile = [IO.Path]::GetFullPath($NotesFile) } catch { } }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rust = Split-Path -Parent $here
 $root = Split-Path -Parent $rust
