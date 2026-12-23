@@ -5,7 +5,7 @@
 元数据走 `ffprobe`，歌词读本地 `.lrc` 或远程库；不需要 Node.js、不需要 npm。
 
 > 2026-12-22 起 `tp` 默认启动 Rust 版；2026-12-23 清理了旧的 Node 实现（`player.js` + `lib/`、Node 测试与回退脚本）。
-> Node 版只留在 git 历史（以及 `main` 分支的旧提交）里作参考，当前分支只维护这一份 Rust 实现。
+> Node 版只留在 git 历史（重写前的旧提交）里作参考；2026-12-23 已把 `rust-port` 合并进 `main`，两个分支都是同一份 Rust 单版本实现。
 
 ![term-player 列表视图：左列分类树、中间按文件夹分组的歌曲、右列当前歌词](docs/screenshot-list.png)
 

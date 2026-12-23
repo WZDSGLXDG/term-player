@@ -5,7 +5,7 @@
 
 > 历史：最初是 Node 实现（`player.js` + `lib/`，无 npm 依赖）；2026-12 在 `rust-port` 分支用 Rust 重写并逐帧对齐，
 > 2026-12-22 起 `tp` 默认指向 Rust 版，**2026-12-23 清理掉 Node 实现、Node 测试与回退脚本**。
-> 旧 Node 版只留在 git 历史（`main` 分支仍是清理前的 Node 版）与 27 帧 golden 快照（从旧渲染器冻结的基线）里。
+> 旧 Node 版只留在 git 历史（重写前的旧提交，如 `f3632ab` 及更早）与 27 帧 golden 快照（从旧渲染器冻结的基线）里。2026-12-23 已把 `rust-port` 合并进 `main`。
 
 ## 构建与运行
 
@@ -23,7 +23,7 @@ cargo build --release
 
 **绑成 `tp` 命令**：仓库根运行 `install-tp.cmd` → 写 `%USERPROFILE%\.local\bin\tp.cmd` 指向 `rust\target\release\tp.exe`，
 并删除旧版遗留的 `tp-node.cmd` / `tp-rs.cmd`。没有 Rust 构建时它报错并提示先 `cargo build --release`，不再回退 Node。
-不再提供 `tp-node` / `install-tp-node.cmd`（Node 回退版已随 Node 清理移除；需要旧版请切 `main` 分支）。
+不再提供 `tp-node` / `install-tp-node.cmd`（Node 回退版已随 Node 清理移除；需要旧版请从 git 历史的重写前提交 `f3632ab` 或更早取）。
 
 ## 打包
 
@@ -109,4 +109,4 @@ sh scripts\termux-build.sh --offline                             # 在 Termux �
 
 - 观察一段时间后再做其它增强；真机上仅验证过单机型与常用远程流程（未做多机型音频路由压力测试）。
 - Android 原生构建、真机音频、Tailscale 远程已验证的范围与边界见根 README「已验证的平台」与交接文档。
-- 旧 Node 版对拍脚本已删；若将来需要再对照，切 `main` 分支（清理前的 Node 版）取 `player.js` / `lib/`。
+- 旧 Node 版对拍脚本已删；若将来需要再对照，从 git 历史的重写前提交（`f3632ab` 或更早）取 `player.js` / `lib/`。

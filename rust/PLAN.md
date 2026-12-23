@@ -1,17 +1,17 @@
 # term-player Rust 重写整体计划
 
 > 状态：**2026-12-23 Node 版已清理 → 仓库为 Rust 单版本**（`player.js` / `lib/` / `test/` / `tp-node`、`tp-rs` 别名与回退脚本全部移除；`install-tp.cmd` 只绑 `rust\target\release\tp.exe`；`cargo test` 102/0，WSL 101/0；根 README 重写为 Rust 单版本 + 3 张新截图）。M0–M3 已实现并通过验证；M4 硬化/性能/文档已完成（含真实 TUI 首帧对比），Linux（WSL）原生构建与自检已通过，Android 模拟器（API 24 `tp24` / API 30 `tp30`）的 Termux 用户态交叉构建产物与原生构建均已验证，**Termux 真机（Redmi 2311DRK48C，Android 15 arm64-v8a）已验证**（默认 AO selftest、本地 TUI 播放、Tailscale 真 tailnet 远程切库/播放/切歌/暂停/均衡器/退出），切换 `tp` 已于 2026-12-22 完成（`tp` → Rust，`tp-node` / `install-tp-node.cmd` 回退 Node）；Android 模拟器 netd DNS 主机名远程访问已验证；2026-12-22 修复远程慢载入（30 s 超时自动重试最多 3 次 + 「正在载入…已等 Ns」提示）与 share-music 流槽泄漏（`streams` 不再卡在 4）；修复关闭终端后 mpv 孤儿（Windows Job Object `KILL_ON_JOB_CLOSE`：关窗 / 强杀 `tp` 时内核一并终止 mpv；新增 Windows 专属回归测试）。
-> 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`；Node 版在重写期间原样保留作对照/回退，2026-12-23 清理（旧版见 git 历史与 `main` 分支）。
+> 分支：`rust-port`（从 `main` 的 `f3632ab` 切出），代码放 `rust/`；Node 版在重写期间原样保留作对照/回退，2026-12-23 清理（旧版见 git 历史的重写前提交 `f3632ab` 及更早；2026-12-23 已将 `rust-port` 合并进 `main` 并推送）。
 
 ## 1. 已确认的决策
 
 | 项目 | 决定 |
 |---|---|
 | 范围 | 先只重写 `term-player` 播放器；`share-music` 服务端保持 Node，HTTP 接口不动 |
-| 代码位置 | 同一仓库，新增 `rust/` 子目录 + 开发分支；Node 版清理前保留作对照/回退（2026-12-23 已移除，仅 git 历史 / `main` 保留） |
+| 代码位置 | 同一仓库，新增 `rust/` 子目录 + 开发分支；Node 版清理前保留作对照/回退（2026-12-23 已移除，仅 git 历史保留） |
 | 平台节奏 | Windows 先跑通，之后补 Termux / Linux |
 | 验收标准 | 功能对齐 + 尽量逐帧对齐现有布局（现有 `--rendertest` 矩阵和帧输出做基准） |
-| 切换方式 | ✅ 2026-12-22 切换 `tp` → Rust 版；2026-12-23 清理 Node 版：`install-tp.cmd` 只绑 `rust\target\release\tp.exe`（没有 Rust 构建就报错，不再回退 Node），并删除旧 `tp-node.cmd` / `tp-rs.cmd`；旧版见 `main` 分支 |
+| 切换方式 | ✅ 2026-12-22 切换 `tp` → Rust 版；2026-12-23 清理 Node 版：`install-tp.cmd` 只绑 `rust\target\release\tp.exe`（没有 Rust 构建就报错，不再回退 Node），并删除旧 `tp-node.cmd` / `tp-rs.cmd`；旧版见 git 历史（`f3632ab` 及更早） |
 
 已定默认（有异议随时说）：
 
@@ -172,3 +172,4 @@ rust/
 
 - Node 版清理 + 收尾（2026-12-23，用户「先把node版的清理一下吧，然后整体检查测试一遍」）：`git rm` 删除 `player.js`、`lib/`（16 文件）、`test/`（4 文件）、`play.cmd`、根 `pack-release.ps1`、`install-tp-node.cmd`、`install-tp-rs.cmd`、`rust/tests/golden/gen-golden.js`、`rust/scripts/bench.ps1`、`rust/scripts/bench-firstframe.py`；`install-tp.cmd` 重写为 Rust-only（只写 `tp.cmd`，删除旧 `tp-node.cmd`/`tp-rs.cmd`；无构建报错退出 1）；`rust/src/config.rs::default_config_dir` 改为向上找 `rust/Cargo.toml` 仓库根（不再用 `player.js`+`lib` 作标记，新增单测 `repo_root_marker_is_rust_cargo_toml`），否则发行包会用错配置目录；`rust/src/app.rs` 的 `--help` / 首用提示 / `--set-dir` 成功提示 / 非 TTY 提示全部改成 `tp` 用法、不再提 `node player.js` / `play.cmd`；根 README 重写为 Rust 单版本（356 行，嵌入新截图 `screenshot-list/lyrics/eq.png`）；`rust/README.md` 重写为开发说明；`CONTRIBUTORS.md`、`rust/scripts/pack-release.ps1`、`pack-android.ps1`（改打包根 README、Android 真机说明）同步；`tests/golden_frames.rs` 注释更新。
 - 元数据队列停泵修复（2026-12-23）：用户新截图里列表多行时长 `--:--`。根因 `kick_meta` 只在 `added>0` 时调 `pump_meta`，首轮泵 3 首后其余全部 pending → `added==0` 不再泵，队列永久卡住（即使 `meta-cache.json` 全命中）。修复：`kick_meta` 在 `added>0 || !meta_queue.is_empty()` 时都泵；`pump_meta` 每轮最多新起 3 个 ffprobe（`spawns` 增量计），缓存命中不限数量，最多循环 256 步。新增 `app_behaviour::meta_queue_keeps_pumping_after_first_batch_from_disk_cache`（缓存全命中一次补齐 12 首零 spawn；冷缓存 8 首分 3 轮泵完、失败 3 次标 `meta_fail`）。`cargo test` 102/0（62 lib + 19 app_behaviour + 11 args_and_keys + 1 golden + 4 oneshot_config + 2 remote_app + 3 remote_http；多出的一项 lib 为 `repo_root_marker_is_rust_cargo_toml`）；WSL 101/0；探针复测可见行 15–38 全部显示真实时长。
+- `rust-port` 合并进 `main`（2026-12-23，用户指示）：快进合并并推送（`main` 与 `rust-port` 同指向收尾提交）；用户修复后的新截图替换 `docs/screenshot-list.png`（可见行时长全部正常），重打 2026-12-23 三种 zip；`share-music/friend-setup.ps1` 仍指向旧 Node 流程，按用户意思朋友那边后续自行处理。
