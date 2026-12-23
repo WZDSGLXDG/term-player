@@ -1,7 +1,7 @@
 # Build a distributable zip of the Rust term-player (Windows x64).
 #   powershell -ExecutionPolicy Bypass -File rust\scripts\pack-release.ps1
 # Output: dist\term-player-rs-<yyyyMMdd>.zip containing tp.exe, README.md, LICENSE, docs\ (screenshots).
-# Run "cargo build --release" first (or let this script run it). Does not touch tp.cmd / Node files.
+# Run "cargo build --release" first (or let this script run it). README.md is the user-facing repo root README.
 param([switch]$Build, [switch]$NoDocs)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path      # rust\scripts
@@ -23,7 +23,7 @@ if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 $dest = Join-Path $stage 'term-player-rs'
 New-Item -ItemType Directory $dest | Out-Null
 Copy-Item $exe (Join-Path $dest 'tp.exe')
-Copy-Item (Join-Path $rust 'README.md') (Join-Path $dest 'README.md')
+Copy-Item (Join-Path $root 'README.md') (Join-Path $dest 'README.md')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'LICENSE')
 if (-not $NoDocs -and (Test-Path (Join-Path $root 'docs'))) { Copy-Item (Join-Path $root 'docs') (Join-Path $dest 'docs') -Recurse }
 if (-not (Test-Path $dist)) { New-Item -ItemType Directory $dist | Out-Null }

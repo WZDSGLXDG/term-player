@@ -4,8 +4,8 @@ Node 基线：`test/run-tests.js`（2026-12-20，438 通过 / 0 失败，32 个�
 状态：✅ 有对应自动测试（快照/单测/集成）；🟡 行为已移植，自动覆盖部分条目或由 golden 帧/自检/手测间接覆盖；⬜ 尚未自动化。
 条数是按 `ok(`/`eq(` 行首静态统计（循环内的断言运行时计数更多，总计 438）。
 
-Rust 侧自动测试共 100 项（`cargo test`，Windows）：61 lib 单测（含 Windows 专属 `backend::tests::job_object_kills_child_when_handle_closes`）+ 18 `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 4 `tests/oneshot_config.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）；Linux/WSL 上 Job 测试不计，为 99 项。
-另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（Windows 约 6.8 s；WSL Ubuntu 24.04 原生构建 99/0，真实库 221 首自检约 8.5–8.8 s）；`--help`/`--show-config` 与 Node 逐字节一致；Windows Terminal + pwsh 7 实际 TUI 操作。
+Rust 侧自动测试共 **102 项**（`cargo test`，Windows，2026-12-23 清理 Node 后）：62 lib 单测（含 Windows 专属 `backend::tests::job_object_kills_child_when_handle_closes`）+ **19** `tests/app_behaviour.rs` + 11 `tests/args_and_keys.rs` + 3 `tests/remote_http.rs` + 2 `tests/remote_app.rs` + 4 `tests/oneshot_config.rs` + 1 `tests/golden_frames.rs`（27 帧逐行全等）；Linux/WSL 上 Job 测试不计，为 101 项。
+另有手工/端到端验证：`--rendertest` 28 组矩阵 0 超宽；`--selftest` 全过（Windows 真实库 222 首约 7 s；WSL Ubuntu 24.04 原生构建 101/0）；Windows Terminal + pwsh 7 实际 TUI 操作。**2026-12-23 清理 Node 版后**：Node 侧 438 条基线只作历史对照，`tests/golden/` 保留 27 帧冻结快照；`--help` 已改为 `tp` 用法（不再与已删除的 Node 版逐字节比对）；`config.rs` 仓库根标记改为 `rust/Cargo.toml`；`app.rs` 的 meta 队列继续泵送修复见文末。
 
 | # | Node 断言块（条数） | Rust 覆盖 | 状态 |
 |---|---|---|---:|
@@ -76,3 +76,9 @@ Rust 侧自动测试共 100 项（`cargo test`，Windows）：61 lib 单测（�
   - 真机复测（2026-12-22，aarch64 交叉构建 6,189,472 B）：远程冷歌 `僕が夢を捨てて大人になるまで` 载入时顶栏实拍到 `正在载入…已等 3s`，载入完成后提示消失、播放 `00:03 / 03:35`；快速跳歌后 `streams` 保持 0。
 
 - 关闭终端后 mpv 孤儿修复（2026-12-22，Rust / Windows）：修复前复现 `CREATE_NEW_CONSOLE` 起 `tp.exe` → `AttachConsole` + `PostMessage(WM_CLOSE)` 关窗 → `tp.exe` 消失而 `mpv.exe`（父 pid 已死）仍存活；修复为 `backend.rs::job` Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）在 `spawn_once` 挂上 mpv、`kill_child` 置 `s.job=None`。修复后新控制台关窗 / 真实 Windows Terminal 关窗 / `Stop-Process -Force` 强杀 tp 均 0 残留 mpv；`--selftest`（222 首）7.07 s 全过且 config 哈希不变；`test-terminal.py` 3/3；新增 Windows 专属回归测试 `backend::tests::job_object_kills_child_when_handle_closes`（`cmd /c ping -n 30` 模拟子进程，关 Job 句柄后 5 s 内退出）；Windows `cargo test` 100/0，WSL 99/0。
+
+
+## 2026-12-23：Node 版清理 & 元数据队列修复
+
+- Node 清理：删除 `player.js` / `lib/` / `test/` / `play.cmd` / 根 `pack-release.ps1` / `install-tp-node.cmd` / `install-tp-rs.cmd` / `gen-golden.js` / `bench.ps1` / `bench-firstframe.py`；`install-tp.cmd` 只绑 Rust；帮助文案改 `tp`；仓库根标记改 `rust/Cargo.toml`。旧 Node 断言基线 438 条不再运行，golden 27 帧仍逐行约束渲染。
+- 元数据队列停泵修复：`kick_meta` 改为 `added > 0 || !meta_queue.is_empty()` 时都 `pump_meta`；`pump_meta` 每轮最多新起 3 个 ffprobe、缓存命中一次补完（最多 256 步）。新增 `app_behaviour::meta_queue_keeps_pumping_after_first_batch_from_disk_cache`（`cargo test` 102/0：62 lib + 19 + 11 + 1 + 4 + 2 + 3；WSL 101/0）。探针验证：列表可见行 15–38 全部显示真实时长（修复前均 `--:--`，仅 3 行有值）。

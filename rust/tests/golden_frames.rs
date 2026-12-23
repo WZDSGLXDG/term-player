@@ -1,5 +1,6 @@
-//! Golden 帧回归：用 Node 版 lib/render.js 在合成状态上生成的快照
-//! （rust/tests/golden/gen-golden.js 产出）逐行比对 Rust 版的 render_lines。
+//! Golden 帧回归：27 帧快照是重写期间用旧 Node 渲染器（lib/render.js）在合成状态上
+//! 冻结下来的基线（原生成脚本 gen-golden.js 已随 2026-12-23 的 Node 版清理一并移除，
+//! 需要时可在 git 历史 / `main` 分支找旧实现），这里逐行比对 Rust 版的 render_lines。
 //! 时间冻结在 0（进度条脉冲相位 + 消息过期判断），所以不需要归一化任何字符。
 
 use std::fs;

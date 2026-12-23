@@ -7,9 +7,10 @@ use crate::paths::path_key;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 
-/// 与 Node 版共用的配置目录：优先环境变量 `TP_CONFIG_DIR`；否则从可执行文件所在目录
-/// 向上找包含 `player.js` 的仓库根（开发时目标是 `rust/target/<profile>/tp.exe`）；
-/// 找不到就用可执行文件所在目录。
+/// 配置目录：优先环境变量 `TP_CONFIG_DIR`；否则从可执行文件所在目录向上找仓库根
+/// （含 `rust/Cargo.toml` 的目录；开发时目标是 `rust/target/<profile>/tp.exe`，
+/// 配置仍放在仓库根与旧版共用）；找不到就用可执行文件所在目录
+/// （便携包：tp.exe 与 config.json 放一起；Termux 上就是 tp 所在目录）。
 pub fn default_config_dir() -> PathBuf {
     if let Ok(d) = std::env::var("TP_CONFIG_DIR") {
         if !d.trim().is_empty() {
@@ -17,17 +18,23 @@ pub fn default_config_dir() -> PathBuf {
         }
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-    let mut dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let start = dir.clone();
-    for _ in 0..6 {
-        if dir.join("player.js").is_file() && dir.join("lib").is_dir() {
-            return dir;
+    let start = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    find_repo_root(&start).unwrap_or(start)
+}
+
+/// 从 `start` 向上找仓库根：含 `rust/Cargo.toml` 的目录（2026-12-23 清理 Node 版后，
+/// 不再用 `player.js` + `lib/` 当标记）。
+fn find_repo_root(start: &std::path::Path) -> Option<PathBuf> {
+    let mut dir = start.to_path_buf();
+    for _ in 0..7 {
+        if dir.join("rust").join("Cargo.toml").is_file() {
+            return Some(dir);
         }
         if !dir.pop() {
             break;
         }
     }
-    start
+    None
 }
 
 pub fn default_config_path() -> PathBuf {
@@ -506,5 +513,27 @@ mod tests {
         let rec4 = play_state_record(&eq_state, "lyrics", None, Some(&s), Some(&be4));
         let last4 = rec4.get("last").unwrap().as_object().unwrap();
         assert_eq!(last4.get("position").unwrap(), &Value::from(0));
+    }
+
+    #[test]
+    fn repo_root_marker_is_rust_cargo_toml() {
+        let repo = tmpdir("repo-root");
+        std::fs::create_dir_all(repo.join("rust").join("target").join("release")).unwrap();
+        std::fs::write(
+            repo.join("rust").join("Cargo.toml"),
+            "[package]\nname='x'\n",
+        )
+        .unwrap();
+        let deep = repo.join("rust").join("target").join("release");
+        assert_eq!(find_repo_root(&deep), Some(repo.clone()));
+        // 便携包 / Termux：exe 旁边没有 rust/Cargo.toml → 不认作仓库根，配置跟着 exe 走
+        let portable = tmpdir("portable");
+        assert_eq!(find_repo_root(&portable), None);
+        // 标记只看文件是否存在，不要求 rust/target 存在（刚 clone、还没构建也可以有配置）
+        let fresh = tmpdir("fresh-clone");
+        std::fs::create_dir_all(fresh.join("rust")).unwrap();
+        std::fs::write(fresh.join("rust").join("Cargo.toml"), "[package]\n").unwrap();
+        assert_eq!(find_repo_root(&fresh), Some(fresh));
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

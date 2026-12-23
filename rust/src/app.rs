@@ -327,17 +327,17 @@ pub fn ask_for_dir() -> Option<String> {
 }
 
 fn print_usage_short() {
-    println!("用法: node player.js <音乐目录> [--lyrics <歌词目录>]... [--no-recursive] [--volume 80] [--start 秒]");
     println!(
-        "第一次用：把路径换成你的音乐文件夹，执行下面这一行（只需一次，之后直接 node player.js）"
+        "用法: tp <音乐目录> [--lyrics <歌词目录>]... [--no-recursive] [--volume 80] [--start 秒]"
     );
-    println!("  node player.js \"<你的音乐目录>\" --set-dir \"<你的音乐目录>\"");
+    println!("第一次用：把路径换成你的音乐文件夹，执行下面这一行（只需一次，之后直接运行 tp）");
+    println!("  tp \"<你的音乐目录>\" --set-dir \"<你的音乐目录>\"");
 }
 
 fn print_help() {
-    println!("term-player —— 终端音乐播放器（零依赖 Node，需要 mpv 与 ffprobe）");
+    println!("term-player —— 终端音乐播放器（Rust 版，需要 mpv 与 ffprobe）");
     println!();
-    println!("用法: node player.js [音乐目录] [选项]");
+    println!("用法: tp [音乐目录] [选项]");
     println!();
     println!("  --lyrics <目录> / -l    额外的歌词目录，可以给多次");
     println!("  --no-recursive          只扫一层，不进子文件夹");
@@ -352,7 +352,7 @@ fn print_help() {
     println!("  --mpv <路径>            指定 mpv / mpv.net 可执行文件");
     println!("  --ao <名字>             指定 mpv 音频输出（Termux 上可试 aaudio / opensles / audiotrack）");
     println!("  --lyrics-lines <行数>   固定歌词区高度");
-    println!("  --set-dir <目录>        记住默认音乐目录，以后直接 node player.js");
+    println!("  --set-dir <目录>        记住默认音乐目录，以后直接运行 tp");
     println!("  --remote <URL>          连远程库（share-music 服务），和本地库并存，按 r 切换");
     println!("  --remote-token <token>  远程库的访问 token");
     println!("  --remote-bitrate <kbps> 远程转码码率（64-320，默认按服务端 192k）");
@@ -1051,20 +1051,29 @@ impl App {
                 added += 1;
             }
         }
-        if added > 0 {
+        // 队列里还有积压时也要继续泵：以前只在「这一轮新增了项」时才调用 pump，
+        // 首轮 3 首之后就再也不动，其余可见行的时长一直停在 --:--（2026-12-23 修）。
+        if added > 0 || !self.meta_queue.is_empty() {
             self.pump_meta();
         }
         added
     }
 
     pub fn pump_meta(&mut self) {
+        // 每次最多真正起 3 个 ffprobe（冷缓存时不长时间阻塞界面）；缓存命中不设上限，
+        // 一次就把可见范围补齐（元数据缓存通常覆盖整个曲库）。
         let mut ran = 0;
-        while ran < 3 {
+        let mut spawned = 0;
+        while ran < 256 && spawned < 3 {
             let Some(path) = self.meta_queue.pop_front() else {
                 break;
             };
             ran += 1;
+            let spawns_before = self.probe.stats.spawns;
             let m = self.probe.probe(&self.ffprobe, &path);
+            if self.probe.stats.spawns > spawns_before {
+                spawned += 1;
+            }
             let ok = m.ok;
             if ok {
                 self.update_song(&path, |s| {
@@ -2155,7 +2164,7 @@ pub fn run_main(argv: &[String]) -> i32 {
             return 1;
         }
         println!("默认音乐目录已设为：{}", rds);
-        println!("以后直接运行 node player.js（或双击 play.cmd）就会用它。");
+        println!("以后直接运行 tp 就会用它。");
         return 0;
     }
     if let Some(u_in) = opts.set_remote.clone() {
@@ -2303,7 +2312,7 @@ pub fn run_main(argv: &[String]) -> i32 {
     }
     if !std::io::stdin().is_terminal() {
         eprintln!("需要在交互式终端里运行（或用 --selftest 做非交互自检）");
-        eprintln!("双击 play.cmd，或在 Windows Terminal / PowerShell 窗口里跑 node player.js");
+        eprintln!("请在 Windows Terminal / PowerShell 等交互式终端窗口里运行 tp");
         return 1;
     }
     app.rescan(false);

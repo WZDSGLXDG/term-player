@@ -986,3 +986,100 @@ fn slow_load_shows_elapsed_note_and_clears_on_success() {
         app.state.message
     );
 }
+
+#[test]
+fn meta_queue_keeps_pumping_after_first_batch_from_disk_cache() {
+    // 回归（2026-12-23）：以前只在「这一轮新增了队列项」时才 pump_meta，首轮 3 首之后
+    // 队列就再也不动，可见行的时长一直停在 --:--。修复后：有积压也继续泵；缓存命中
+    // （不起 ffprobe）一次就能把可见范围补齐。
+    let dir = tmp("meta-pump");
+    let mut songs = Vec::new();
+    let mut files = serde_json::Map::new();
+    for i in 0..12 {
+        let p = dir.join(format!("song{:02}.mp3", i));
+        std::fs::write(&p, b"x").unwrap();
+        let md = std::fs::metadata(&p).unwrap();
+        let path = p.to_string_lossy().into_owned();
+        files.insert(
+            tp::paths::path_key(&path),
+            serde_json::json!({
+                "size": md.len(),
+                "mtimeMs": tp::probe::mtime_of(&md),
+                "meta": {"ok": true, "duration": 100.0 + i as f64}
+            }),
+        );
+        songs.push(song(&path, ""));
+    }
+    let cache = dir.join("meta-cache.json");
+    std::fs::write(
+        &cache,
+        serde_json::json!({"v": 1, "files": files}).to_string(),
+    )
+    .unwrap();
+
+    let mut app = app_with("meta-pump", songs);
+    app.probe.open_disk(&cache.to_string_lossy());
+    // 故意给不存在的 ffprobe：所有时长都必须来自磁盘缓存，不能起进程。
+    app.ffprobe = "ffprobe-should-not-spawn".into();
+
+    let added = app.kick_meta(12);
+    assert_eq!(added, 12, "首次 kick 应把可见范围都排进队列");
+    // 旧实现此时只处理 3 首；后续 kick 返回 0 并不再泵送。
+    for _ in 0..3 {
+        app.kick_meta(12);
+    }
+    let shown = app.state.view.iter().filter(|s| s.meta.is_some()).count();
+    assert_eq!(shown, 12, "缓存命中应把队列全部补齐，不能停在前 3 首");
+    assert_eq!(
+        app.state.view.iter().filter(|s| s.meta_pending).count(),
+        0,
+        "处理完不应残余 meta_pending"
+    );
+    assert_eq!(
+        app.probe.stats.spawns, 0,
+        "全部命中磁盘缓存，不应起 ffprobe"
+    );
+
+    // 冷缓存（走真实探测）时单次最多起 3 个进程，剩余队列靠后续 kick 继续泵。
+    let cold = tmp("meta-pump-cold");
+    let mut cold_songs = Vec::new();
+    for i in 0..8 {
+        let p = cold.join(format!("cold{:02}.mp3", i));
+        std::fs::write(&p, b"x").unwrap();
+        cold_songs.push(song(&p.to_string_lossy(), ""));
+    }
+    let mut app2 = app_with("meta-pump-cold", cold_songs);
+    app2.ffprobe = "ffprobe-does-not-exist".into();
+    app2.kick_meta(8);
+    let after_first: usize = app2
+        .state
+        .view
+        .iter()
+        .filter(|s| !s.meta_pending && s.meta_fail > 0)
+        .count();
+    assert_eq!(after_first, 3, "冷缓存单次 pump 最多尝试 3 首");
+    assert_eq!(app2.meta_queue.len(), 5, "剩余项留在队列里");
+    // 把已失败过的标成不再重试：下一轮 kick 不会新增任何队列项（added == 0），
+    // 但队列里还有 5 首积压 —— 仍必须继续泵出下一批 3 首。
+    for s in app2.state.view.iter_mut() {
+        if s.meta_fail > 0 {
+            s.meta_fail = 3;
+        }
+    }
+    app2.kick_meta(8);
+    let after_second: usize = app2.state.view.iter().filter(|s| !s.meta_pending).count();
+    assert_eq!(after_second, 6, "没有新增项时也应继续泵下一批 3 首");
+    assert_eq!(app2.meta_queue.len(), 2, "再下一轮才会把最后 2 首泵完");
+    for s in app2.state.view.iter_mut() {
+        if s.meta_fail > 0 {
+            s.meta_fail = 3;
+        }
+    }
+    app2.kick_meta(8);
+    assert!(app2.meta_queue.is_empty(), "积压队列最终应被泵空");
+    assert_eq!(
+        app2.state.view.iter().filter(|s| !s.meta_pending).count(),
+        8,
+        "8 首全部尝试过"
+    );
+}
