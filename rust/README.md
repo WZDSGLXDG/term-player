@@ -36,6 +36,25 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-android.ps1 [-Build] 
 `-Build` 先跑 `cargo build --release --locked`（Android 调 `build-android.ps1`），否则要求产物已存在。
 发行包含 `tp(.exe)`、**根 `README.md`**（用户文档）、`LICENSE`、`docs/` 截图（`-NoDocs` 不含）；Android 包另有 `README-termux.txt`。
 
+## 发布（GitHub Release）
+
+`rust\scripts\release.ps1` 负责把一次发行发布出去：自动 `cargo build --release --locked` + 打包 + 打 tag + 建 Release + 上传资产。朋友端的 `share-music\friend-setup.ps1` 永远从 `releases/latest/download/term-player-rs-win-x64.zip` 下载，所以发完新版他们只要重跑脚本即可。
+
+```powershell
+# 平时改动：改代码 → 测试 → 实机/自检 → 更新文档 → 提交并推送 main
+git add -A; git commit -m "fix: ..."; git push origin main
+
+# 发布新版（tag 必填；资产名固定，tag 建议 v<日期>）
+pwsh -File rust\scripts\release.ps1 -Tag v2026.12.23
+pwsh -File rust\scripts\release.ps1 -Tag v2026.12.24 -Notes "修复了 xxx"      # 或 -NotesFile notes.md
+```
+
+- 前置条件：工作区干净、HEAD 已推到 `origin/<当前分支>`、`gh` 已登录（`repo` scope）、该 tag 还不存在。同名 tag/release 已存在会直接报错，换一个 tag（如 `v2026.12.23-2`）即可。
+- 上传资产（固定名，`releases/latest/download/<名>` 永久可用）：`term-player-rs-win-x64.zip`（= `dist\term-player-rs-<yyyyMMdd>.zip` 的副本）、`term-player-android-arm64.zip`（若当天 `dist\term-player-android-arm64-<yyyyMMdd>.zip` 存在，否则跳过并提示）、`SHA256SUMS.txt`。Release 的 tag 指向运行时 HEAD；脚本会打印页面地址与 sha256。
+- 选项：`-Draft` 草稿；`-SkipBuild` 不重新编译；`-NoAndroid` 只发 Windows；`-Title` 自定义标题；`-Repo` 换仓库。直连 GitHub 失败时会自动改用本机代理 `127.0.0.1:7897` 重试（仅本机方便，不是必须）。
+- 发布后同步更新 `README.md` / `PLAN.md` / 交接里的 hash、测试数（与普通提交一样）。
+- 发布记录：`v2026.12.23` = 首个 Rust 单版本（Windows zip 10,307,169 B，sha256 `cc1dbb61…8b43cc`；另含 Android zip 与 `SHA256SUMS.txt`）。
+
 ## 源码结构
 
 | 文件 | 职责 |

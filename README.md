@@ -150,6 +150,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-android.ps1          
 
 - `-Build` 会先跑 `cargo build --release --locked`（Android 用 `-Build` 调 `build-android.ps1`），否则要求产物已存在。
 - 发行包只含 `tp.exe`（或 Android 的 `tp`）、`README.md`、`LICENSE`、`docs/` 截图（`-NoDocs` 不含截图），**不含** `config.json` / `meta-cache.json` / `dist` 等本机数据。
+- 发布到 GitHub Releases：`pwsh -File rust\scripts\release.ps1 -Tag v2026.12.23`（自动构建、打包、打 tag、建 Release；资产固定名 `term-player-rs-win-x64.zip` / `term-player-android-arm64.zip` + `SHA256SUMS.txt`）。朋友端 `friend-setup.ps1` 永远从 `releases/latest/download/term-player-rs-win-x64.zip` 取最新版，发新版后他们重跑脚本即可；完整流程见 `rust/README.md`「发布」。
 
 ## 按键
 
