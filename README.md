@@ -23,9 +23,10 @@
 - **均衡器**：按 `e` 打开面板，10 段（31 / 62 / 125 / 250 / 500 / 1k / 2k / 4k / 8k / 16k）+ 前置增益 + 低音/高音架 + 限幅器；增益 ±12 dB，空格总开关，全部实时生效
 - **曲库**：递归扫描、按文件夹自动分类、`/` 实时搜索
 - **播放模式**：列表循环 / 单曲循环 / 随机洗牌（洗牌不重复自己）
+- **歌单（.m3u8 文件，程序只读）**：歌单就是你放在 `<配置目录>/playlists/*.m3u8` 里的文件——新建 / 改名 / 删除 / 增删歌曲都在程序外改文件（记事本或别的播放器都行），程序里不提供管理界面。左栏**上半是分类树、下半是歌单列表**，按 `[` `]` 一路循环：全部 → 各分类 → 各歌单 → 回全部；停在歌单即进入它（切歌 / 随机 / 搜索只在歌单内，`Esc` 回曲库）。进入歌单后按 `q` 退出，下次打开会回到上次那张歌单（见下文「歌单（.m3u8 文件）」）。
 - **记忆**：上次听到哪首、第几秒、音量、倍速、视图，下次打开**停在暂停状态**等你按空格
 - **实时监视**：曲库增删歌曲自动刷新，歌词文件改动自动重载
-- **两种视图**：`l` 在歌词视图与列表视图间切换；列表视图默认三列（分类树 | 歌曲 | 歌词），窄屏自动退成两列、单列
+- **两种视图**：`l` 在歌词视图与列表视图间切换；列表视图默认三列（分类树 + 歌单 | 歌曲 | 歌词），窄屏自动退成两列、单列
 - **远程库**：可选连 `share-music` 服务（Tailscale 内网），把另一台机器的曲库当本地库翻；按 `r` 切换本地/远程
 - **单文件可执行**：运行时只需要 `mpv` 与 `ffprobe`；配置、缓存都是普通 JSON，跟着文件夹走
 
@@ -134,7 +135,7 @@ tp
 
 **已验证的平台**（2026-12-20 ~ 12-22）：
 
-- Windows 10（19045）+ Windows Terminal / PowerShell 7：真实 TUI、`--selftest`（真实库 222 首，约 7 秒）、`--rendertest` 28 组尺寸 0 超宽、终端边界（非 TTY / Ctrl+C / resize）自动化 3/3。
+- Windows 10（19045）+ Windows Terminal / PowerShell 7：真实 TUI、`--selftest`（真实库 222 首，约 7 秒）、`--rendertest` 28 组尺寸 0 超宽、终端边界（非 TTY / Ctrl+C / resize / 播放中退出无残留）自动化 4/4。
 - WSL Ubuntu 24.04 原生构建：`cargo test` 全过、自检 / 渲染 / 远程播放通过。
 - Android 模拟器（API 24 x86_64 / API 30 x86_64）与 WSL proot Termux 用户态：交叉与原生构建、`--ao null` 及默认 AO、`--selftest`、渲染、TUI 远程播放通过。
 - **真实手机 Termux**（Redmi 2311DRK48C，Android 15 / arm64-v8a）：默认 AO 下 `--selftest` 全过、本地 TUI 播放（`opensles` / `aaudio` 可初始化，AudioTrack 有非零音频数据）、Tailscale 连接后 MagicDNS 解析 `star` 并远程切库 / 播放 / 下一首 / 暂停 / 均衡器 / `q` 退出全部正常；真机 Termux 内离线原生构建 4m08s 通过，原生构建版 `--selftest` 全过。
@@ -162,16 +163,47 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-android.ps1          
 | `Enter` | 播放选中项 |
 | `n` / `p` | 下一首 / 上一首（按当前播放模式走） |
 | `m` / `M` | 切换播放模式：循环 → 单曲 → 随机（`M` 反向） |
-| `l` 或 `Esc` | 歌词视图 ⇄ 列表视图 |
+| `l` 或 `Esc` | 歌词视图 ⇄ 列表视图（在歌单里按 `Esc` 是退出歌单回曲库） |
 | `r` | 本地库 ⇄ 远程库（配了远程库才出现；切过去后树根显示「远程库」） |
 | `+` / `-` | 音量：100% 以下 ±5、以上 ±10；上限由 `volumeMax` 决定（默认 200，可到 600），实时生效 |
 | `e` | 打开均衡器面板：`↑↓` 选控件、`←→` 调 ±1 dB（±12；限幅器是开/关）、空格总开关、`e`/Esc 关闭。控件 = 前置增益 + 10 段（31Hz–16kHz）+ 低音/高音 + 限幅器；全部实时生效 |
 | `<` / `>`（或 `,` `.`） | 倍速：0.5 → 0.75 → 1 → 1.25 → 1.5 → 2 |
 | `/` | 搜索：**底部提示条变成输入框**，边打边过滤；Enter 确认后提示条最前面显示「搜索「关键字」 N 首」，Esc 取消 |
 | `g` / `G` | 跳到列表首 / 尾 |
+| `[` / `]` | 左栏一路循环：全部 → 各分类 → 各歌单 → 回全部（停在分类 = 曲库对应分类；停在歌单 = 进入该歌单） |
 | `PgUp` / `PgDn` | 列表翻页 |
-| `[` / `]` | 切换分类 |
 | `q` 或 `Ctrl+C` | 退出 |
+
+## 歌单（.m3u8 文件，程序只读）
+
+歌单直接存成标准 `.m3u8` 文件，放在**配置目录的 `playlists\` 子目录**里（默认即 `term-player\playlists\`；便携 zip 或其它配置目录同理，与 `config.json` 同级；已加进 `.gitignore`，不进仓库）。**文件名（不含 `.m3u8`）就是歌单名**，用别的播放器或记事本也能查看 / 编辑 / 分享。
+
+**歌单完全在程序外维护**：新建、改名、删除、增删歌曲都直接用记事本（或别的播放器）改 `playlists\` 里的 `.m3u8`；程序只负责读取和播放，**不会创建 / 修改 / 删除任何歌单文件**。
+
+### 在左栏里选歌单
+
+- 左栏**上半是分类树、下半是歌单列表**（有歌单时才出现；标题 ` 歌单 N 个`，每个一行如 ` 常听 3 首`），两块一直同屏显示。
+- 按 `[` / `]` 在左栏里**一路循环**：`全部 → 分类树各节点 → 歌单 1 → 歌单 2 → … → 全部`（`[` 反向）。每次切换前都会重新读一遍 `playlists\`，所以外面刚改过的歌单 / 新加的 `.m3u8` 立刻生效。
+- 停在**分类**上 = 曲库视图（只看该分类，见下文「分类」）；当前分类蓝色高亮，歌单不亮。
+- 停在**歌单**上 = 进入歌单作用域：当前歌单蓝色高亮、分类树中的高亮消失；第一行变成 `♪ 歌单  常听 · 3 首`，列表头 `歌单 · 常听 · 3 首`，中栏按 `.m3u8` 里的顺序平铺（不按文件夹分组、无组头），右栏仍是歌词；切歌 / 自动切歌 / 随机 / 搜索都只在这张歌单里。
+- 歌单里按 `Esc` 回到曲库（原来的分类过滤保留）；`q` 退出时若正在歌单里，下次打开会直接回到那张歌单（记在 `config.json` 的 `playlist` 字段，提示「已恢复上次的歌单」）；按 `Esc` 回曲库或按 `[` `]` 切到分类后即清掉；歌单文件被删 / 改名时安静地留在曲库。
+- `r` 在歌单里会先退出歌单，再按原来的逻辑切本地 / 远程库。
+- 歌单多到一屏放不下时自动开小窗（围绕当前歌单），标题显示 ` 歌单 N 个 · 当前/总数`；窄屏同样按两列 / 单列退档（分类树 + 歌单在上，列表在下）。
+
+### 文件格式
+
+```m3u8
+#EXTM3U
+#EXTINF:-1,洛天依 - 迷鸟
+D:\glx\Music\中V\眠\迷鸟 - 洛天依-.mp3
+#EXTINF:-1,独角
+tp://remote/%E7%BA%AF%E9%9F%B3%E4%B9%90/...
+```
+
+- **本地歌**写绝对路径（别的播放器可直接打开）；**远程库的歌**写 `tp://remote/<百分号编码的相对路径>`（不会写带 token 的流地址）。同一个歌单里本地、远程条目可以混放；播放时本地条目在本地曲库里找，远程条目在远程曲库里按相对路径对，对不上就跳过并提示「N 首找不到」，条目原样保留不丢。
+- 读取时比较宽容：UTF-8（有 / 无 BOM）、UTF-16LE、相对路径（相对 `playlists\` 或本地曲库根）、旧机器导出的绝对路径（路径变了按唯一文件名兜底找）；`#EXTINF` 的显示名缺失时用文件名。
+- 在程序外改完 `.m3u8` 后，按一下 `[` 或 `]`（或重启 `tp`）即会重新读取。
+- 删除歌单只要删 `playlists\` 里那个 `.m3u8` 文件，不会删歌。
 
 ## 分类（按文件夹）
 
@@ -220,6 +252,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-android.ps1          
 | `eqPreamp` / `eqBass` / `eqTreble` | 前置增益、低音架、高音架（dB，±12） |
 | `eqLimit` | 限幅器开关（防大增益削波） |
 | `viewMode` | `lyrics` / `list` |
+| `playlist` | 上次所在的歌单名（在歌单里按 `q` 退出后，下次打开自动回到这张歌单；`Esc` 回曲库或按 `[` `]` 切到分类后写回 `null`；歌单不存在则自动留在曲库） |
 | `dirFilter` | 上次停在哪个分类，下次进来还是它（文件夹被删会自动回到「全部」） |
 | `last` | `{ path, position, at }`：上次那首、听到第几秒、什么时候存的 |
 | `remoteBase` / `remoteToken` | 远程库地址与 token（`--set-remote` 写；启动后后台抓、按 `r` 切换，不拖慢启动） |
@@ -247,9 +280,9 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-android.ps1          
 
 **歌词高亮**：只高亮**当前正在唱的那一句**（亮青色 + 加粗），上下统一暗灰；翻页时整块以当前句为中心滚动。歌词区默认占可用高度的 70%（最少 3 行、最多 14 行），可用 `--lyrics-lines` 固定。
 
-**列表视图三列**（终端宽度 ≥ 76 列）：左列分类树，中间按文件夹分组的曲目列表（可滚动、当前曲带 ▶、回车播放），右列同步显示正在播放那首歌的歌词。宽度不够时依次退档：56–75 列两列（树 | 歌曲），< 56 列单列（树在上、列表在下）。列表上方始终保留「当前曲目 · 歌手」和进度条两行。
+**列表视图三列**（终端宽度 ≥ 76 列）：左列上半是分类树、下半是歌单列表（见「歌单」），中间按文件夹分组的曲目列表（可滚动、当前曲带 ▶、回车播放），右列同步显示正在播放那首歌的歌词。宽度不够时依次退档：56–75 列两列（左栏 | 歌曲），< 56 列单列（左栏在上、列表在下）。列表上方始终保留「当前曲目 · 歌手」和进度条两行。**在歌单里**：左栏照旧上半分类树（不高亮）、下半歌单列表（当前歌单蓝色高亮）；中栏按 `.m3u8` 顺序平铺，退档规则相同。
 
-**列表每行**：只有「标记 序号 名称」，时长钉在最右 7 列右对齐（`--:--` 与 `03:18` 尾部对齐）；歌手只显示在正在播放那一行（最多 12 列）。**底部操作提示条**贴最后一行、深灰底，按键名亮青加粗；窄屏按优先级截断（空格 → m → ↑↓ → np → <> → ←→ → q → l → [] → +- → / → e），第 2 项 `m 循环` 随模式变成 `m 单曲` / `m 随机`。
+**列表每行**：只有「标记 序号 名称」，时长钉在最右 7 列右对齐（`--:--` 与 `03:18` 尾部对齐）；歌手只显示在正在播放那一行（最多 12 列）。**底部操作提示条**贴最后一行、深灰底，按键名亮青加粗；窄屏按优先级截断（空格 → m → ↑↓ → np → <> → ←→ → q → l → r → [] → +- → / → e → Esc），第 2 项 `m 循环` 随模式变成 `m 单曲` / `m 随机`。`[]` 的说明在有歌单时是 `分类/歌单`、没有歌单时与旧版一样只写 `分类`；底栏没有 `b` / `a` / `x` 这些管理键了，在歌单里只多一项 `Esc 回曲库`。提示条始终显示；搜索框和均衡器面板显示各自的上下文提示。
 
 **刷新率**：主循环 20fps（50ms），**差分重绘**——只把和上一帧不同的行写到终端。空闲（暂停、无消息）时直接跳过渲染。
 
@@ -290,21 +323,23 @@ term-player/
 ├─ LICENSE / CONTRIBUTORS.md
 ├─ docs/                     三张实际运行截图（README 引用）
 ├─ dist/                     打包输出（可删；不进 git）
+├─ playlists/                歌单 .m3u8（外部维护，程序只读；不进 git）
 └─ rust/                     Rust 源码与工具链
    ├─ Cargo.toml / Cargo.lock
    ├─ README.md              开发说明：构建、验证记录、与 Node 版的差异
    ├─ PLAN.md                重写计划与逐里程碑验收记录
    ├─ src/
    │  ├─ main.rs             入口、panic 时恢复终端
-   │  ├─ app.rs              状态机：参数解析、库/歌词/播放/按键、主循环、元数据队列
+   │  ├─ app.rs              状态机：参数解析、库/歌词/播放/按键、主循环、元数据队列、歌单作用域与 [ ] 循环
    │  ├─ backend.rs          mpv 后端（命名管道 / Unix socket JSON IPC、Windows Job Object）
-   │  ├─ render.rs           一帧构造、差分重绘、进度条、歌词区、列表区、均衡器面板
+   │  ├─ render.rs           一帧构造、差分重绘、进度条、歌词区、列表区、均衡器面板、左栏歌单区
    │  ├─ config.rs           配置读写（原子写、损坏保护）、续播记录
    │  ├─ library.rs / paths.rs / probe.rs / lyrics.rs / remote.rs   曲库、路径、元数据、歌词、远程库
+   │  ├─ playlists.rs        歌单 .m3u8 只读解析/条目→歌曲（本地绝对路径、远程 tp://remote/…）
    │  ├─ eq.rs / format.rs / state.rs / ui.rs / toolsearch.rs      均衡器、显示名、状态、宽度、找工具
    │  └─ selftest.rs         --selftest / --rendertest
-   ├─ tests/                 app_behaviour / args_and_keys / golden_frames / oneshot_config / remote_app / remote_http
-   │  └─ golden/             27 帧逐行快照（重写时从旧版渲染冻结下来的基线）
+   ├─ tests/                 app_behaviour / args_and_keys / golden_frames / oneshot_config / playlists / remote_app / remote_http
+   │  └─ golden/             27 帧逐行快照（重写时从旧版渲染冻结的基线；与 Node 基线逐行一致）
    ├─ examples/              remote_e2e / remote_play_e2e（对真实 share-music 的联调）
    ├─ scripts/               pack-release / pack-android / build-android / termux-build / test-terminal
    └─ target/                构建产物（不进 git）
@@ -340,13 +375,13 @@ tp                      # 新终端里直接可用
 
 ```powershell
 cd rust
-cargo test                      # 102 项：62 lib + 19 app_behaviour + 11 args_and_keys + 1 golden(27 帧) + 4 oneshot_config + 2 remote_app + 3 remote_http
+cargo test                      # 116 项：68 lib + 21 app_behaviour + 11 args_and_keys + 1 golden(27 帧) + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http
 cargo clippy --all-targets -- -D warnings
 .\target\release\tp.exe "<你的音乐目录>" --selftest    # 扫描 / 元数据 / 播放 / seek / 暂停 / 倍速 / 文件监视（真的会放约 2 秒，音量 5）
 .\target\release\tp.exe "<你的音乐目录>" --rendertest  # 打印一帧并报告有没有超宽行（TP_COLS / TP_ROWS 指定尺寸）
 ```
 
-`--selftest` 会在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。Linux / WSL 上 `cargo test` 为 101 项（`job_object_kills_child_when_handle_closes` 是 Windows 专属）。终端边界自动化需要 `pip install pywinpty`：`python rust\scripts\test-terminal.py --library "<你的音乐目录>"`。Android 交叉构建需要 NDK：`powershell -File rust\scripts\build-android.ps1 -Ndk <NDK 目录>`。
+`--selftest` 会在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。Linux / WSL 上 `cargo test` 为 115 项（`job_object_kills_child_when_handle_closes` 是 Windows 专属）。终端边界自动化需要 `pip install pywinpty`：`python rust\scripts\test-terminal.py --library "<你的音乐目录>"`。Android 交叉构建需要 NDK：`powershell -File rust\scripts\build-android.ps1 -Ndk <NDK 目录>`。
 
 ## 开发方式
 

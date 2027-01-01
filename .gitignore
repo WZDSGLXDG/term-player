@@ -9,6 +9,9 @@ dist/
 *.zip
 rust/target/
 
+# 歌单（.m3u8，个人数据；目录跟 config.json 同级）
+playlists/
+
 # 系统 / 编辑器
 Thumbs.db
 desktop.ini

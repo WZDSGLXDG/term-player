@@ -307,10 +307,11 @@ fn render_dir_bar(state: &State, cols: usize) -> String {
             line.push_str(ui::RESET);
             used += sep_w;
         }
-        let active = match name {
-            None => eff.is_none(),
-            Some(n) => eff == Some(*n),
-        };
+        let active = state.playlist_scope.is_none()
+            && match name {
+                None => eff.is_none(),
+                Some(n) => eff == Some(*n),
+            };
         line.push_str(&dir_chip(&plain, active));
         used += plain_w;
     }
@@ -383,6 +384,7 @@ fn render_dir_tree(
         return None;
     }
     let eff = eff_dir_filter(state);
+    let in_playlist = state.playlist_scope.is_some();
     let mut out = Vec::with_capacity(items.len());
     for it in items {
         let lead: isize = if it.prefix.is_empty() { 0 } else { 1 }; // 根节点（全部）不再多缩一格
@@ -396,8 +398,9 @@ fn render_dir_tree(
         }
         let label_max = (cols - 3 - lead - pw).max(4) as usize;
         let label = ui::trunc(&it.label, label_max);
-        let active = (it.name.is_none() && eff.is_none())
-            || (it.name.is_some() && it.name.as_deref() == eff);
+        let active = !in_playlist
+            && ((it.name.is_none() && eff.is_none())
+                || (it.name.is_some() && it.name.as_deref() == eff));
         out.push(format!(
             "{}{}{}{}{}",
             spaces(lead),
@@ -408,6 +411,56 @@ fn render_dir_tree(
         ));
     }
     Some(out)
+}
+
+// ---------------- 左栏下半部分：歌单（外部维护的 .m3u8，只读） ----------------
+
+/// 左栏下半部分的歌单区：空行 + 标题（` 歌单 N 个`）+ 一行一个 ` 歌单名 N 首`，当前歌单高亮。
+/// `budget` 是这块最多占几行（含空行与标题）；放不下时围绕当前歌单开小窗。
+/// 程序不提供新建/改名/删除/加歌——这些直接在 `playlists/` 里改 `.m3u8` 文件。
+fn render_playlist_section(state: &State, cols: isize, budget: usize) -> Vec<String> {
+    let n = state.playlists.len();
+    let cols = cols.max(8);
+    if n == 0 || budget < 2 {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut room = budget;
+    if room >= 3 {
+        out.push(String::new()); // 与上半部分分类树之间空一行，分成上下两块
+        room -= 1;
+    }
+    let cur = state
+        .playlist_scope
+        .as_deref()
+        .and_then(|s| state.playlists.iter().position(|p| p.name == s));
+    let show = (room - 1).min(n);
+    let top = match cur {
+        Some(c) if n > show => c.saturating_sub(show / 2).min(n - show),
+        _ => 0,
+    };
+    let title = match cur {
+        Some(c) if n > show => format!(" 歌单 {} 个 · {}/{}", n, c + 1, n),
+        _ if n > show => format!(" 歌单 {} 个 · 1-{}/{}", n, show, n),
+        _ => format!(" 歌单 {} 个", n),
+    };
+    out.push(format!(
+        "{}{}{}",
+        ui::fg(238),
+        ui::trunc(&title, cols as usize),
+        ui::RESET
+    ));
+    for i in top..(top + show).min(n) {
+        let p = &state.playlists[i];
+        let active = cur == Some(i);
+        let suffix = format!(" {} 首", p.entries.len());
+        let name_max = (cols - 4 - ui::width(&suffix) as isize).max(2) as usize;
+        let label = format!("{}{}", ui::trunc(&p.name, name_max), suffix);
+        // 与分类树同一套 chip 样式：选中 = 蓝底亮青加粗；其余灰色
+        let line = format!("  {}", dir_chip(&format!(" {} ", label), active));
+        out.push(clip_visible(&line, cols));
+    }
+    out
 }
 
 // ---------------- 均衡器面板 ----------------
@@ -539,11 +592,21 @@ pub fn help_items(state: &State) -> Vec<(String, String)> {
             .to_string(),
         ));
     }
-    // e 放最后：窄屏优先保住「/ 搜索」，均衡器是低频操作，被截掉不心疼
-    items.push(("[]".to_string(), "分类".to_string()));
+    // `[]` 在左栏里一路循环：全部 → 分类 → 歌单；没有歌单时与旧版一样只写「分类」
+    items.push((
+        "[]".to_string(),
+        if state.playlists.is_empty() {
+            "分类".to_string()
+        } else {
+            "分类/歌单".to_string()
+        },
+    ));
     items.push(("+-".to_string(), "音量".to_string()));
     items.push(("/".to_string(), "搜索".to_string()));
     items.push(("e".to_string(), "均衡".to_string()));
+    if state.playlist_scope.is_some() {
+        items.push(("Esc".to_string(), "回曲库".to_string()));
+    }
     items
 }
 
@@ -670,6 +733,12 @@ fn render_now_playing(
         let mut why = "库里没有音频文件，或目录为空".to_string();
         if !state.view.is_empty() {
             why = "未在播放（Enter 或空格开始）".to_string();
+        } else if state.playlist_scope.is_some() {
+            why = if !state.filter.is_empty() {
+                "歌单里没有匹配的歌（按 Esc 清掉搜索）".to_string()
+            } else {
+                "歌单里没有可播放的歌（[ ] 换歌单，Esc 回曲库）".to_string()
+            };
         } else if !state.songs.is_empty() {
             why = if !state.filter.is_empty() {
                 "没有匹配的歌（按 Esc 清掉搜索）".to_string()
@@ -881,6 +950,7 @@ fn render_list(
         .and_then(|m| truthy_num(m.duration))
         .or_else(|| backend.and_then(|b| truthy_num(b.duration())))
         .unwrap_or(0.0);
+    let playlist_mode = state.playlist_scope.is_some();
 
     // 当前播放 + 进度条：列表展开也不遮挡（和歌词视图一样始终能看到）
     if let Some(s) = s {
@@ -933,7 +1003,13 @@ fn render_list(
         // 空列表要说清为什么空：整个目录没歌，还是被分类/搜索筛掉了——否则只是一片空白
         let mut empty = "未在播放（↑↓ 选曲，Enter 或空格开始）".to_string();
         if state.view.is_empty() {
-            empty = if state.songs.is_empty() {
+            empty = if playlist_mode {
+                if !state.filter.is_empty() {
+                    "歌单里没有匹配的歌（按 Esc 清掉搜索）".to_string()
+                } else {
+                    "歌单里没有可播放的歌（[ ] 换歌单，Esc 回曲库）".to_string()
+                }
+            } else if state.songs.is_empty() {
                 "这个目录里没有音频文件".to_string()
             } else if !state.filter.is_empty() {
                 "没有匹配的歌（按 Esc 清掉搜索）".to_string()
@@ -960,8 +1036,8 @@ fn render_list(
     let two_col = !three_col && cols >= 56;
     let mut stacked = !three_col && !two_col;
 
-    // 分类多到树会被正文挤没时，整棵树退回「占满整宽的单行导航条」。
-    let tree_items = dir_tree_items(state);
+    // 左栏（树 | 歌曲 | 歌词 的第一列）：上半部分永远是分类树，下半部分是歌单（有歌单时）。
+    // 两块同屏显示、共用 `[` `]` 循环选择；没有 b/a 面板之类的管理界面。
     let tree_cols = if three_col {
         tree_w
     } else if two_col {
@@ -969,14 +1045,28 @@ fn render_list(
     } else {
         cols_i - 2
     };
-    let tree_lines: Vec<String> = match render_dir_tree(state, &tree_items, tree_cols, rows) {
-        Some(v) => v,
+    // 这一列最多能占的行数（和歌曲列表共用高度）：rows - 1(标题) - 1(当前曲/进度) - 1(列表头) - 1(提示条)
+    let sidebar_avail = (rows as isize - 5).max(3) as usize;
+    let tree_items = dir_tree_items(state);
+    let mut tree_lines: Vec<String> = match render_dir_tree(state, &tree_items, tree_cols, rows) {
+        Some(mut v) => {
+            if !state.playlists.is_empty() && v.len() < sidebar_avail {
+                let sec = render_playlist_section(state, tree_cols, sidebar_avail - v.len());
+                v.extend(sec);
+            }
+            v
+        }
         None => {
+            // 分类太多放不下：退回单行导航条；歌单区仍尽量显示（最多占一半高度）
             out.push(render_dir_bar(state, cols));
             stacked = true;
-            Vec::new()
+            let room = ((rows as isize - 12).clamp(2, 10)) as usize;
+            render_playlist_section(state, tree_cols, room)
         }
     };
+    if tree_lines.len() > sidebar_avail && !stacked {
+        tree_lines.truncate(sidebar_avail);
+    }
     let song_col_w = if stacked {
         cols_i - 2
     } else if three_col {
@@ -1052,17 +1142,24 @@ fn render_list(
     };
     let parent_rel =
         |rel: &str| -> Option<String> { rel.rfind(MAIN_SEPARATOR).map(|i| rel[..i].to_string()) };
-    let groups: Vec<Group> = order
-        .iter()
-        .map(|k| Group {
-            rel: rel_key(k),
-            idxs: by_dir
-                .iter()
-                .find(|(kk, _)| kk == k)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_default(),
-        })
-        .collect();
+    let groups: Vec<Group> = if playlist_mode {
+        vec![Group {
+            rel: String::new(),
+            idxs: (0..state.view.len()).collect(),
+        }]
+    } else {
+        order
+            .iter()
+            .map(|k| Group {
+                rel: rel_key(k),
+                idxs: by_dir
+                    .iter()
+                    .find(|(kk, _)| kk == k)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default(),
+            })
+            .collect()
+    };
     let mut last_rel: HashMap<Option<String>, String> = HashMap::new();
     for g in &groups {
         last_rel.insert(parent_rel(&g.rel), g.rel.clone());
@@ -1229,9 +1326,12 @@ fn render_list(
         list_rows.push(row);
     }
 
-    let scope = eff
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| root_name(state).to_string());
+    let scope = if let Some(ps) = &state.playlist_scope {
+        format!("歌单 · {}", ps)
+    } else {
+        eff.map(|s| s.to_string())
+            .unwrap_or_else(|| root_name(state).to_string())
+    };
     let head_txt = format!(
         " {} · {} 首{}",
         scope,
@@ -1372,21 +1472,7 @@ pub fn render_lines(
         .or_else(|| backend.and_then(|b| truthy_num(b.duration())))
         .unwrap_or(0.0);
 
-    // 第 1 行：曲库概况 + 当前分类 + 临时消息
-    let scope_txt = match eff_dir_filter(state) {
-        Some(d) => format!(" · {}", d),
-        None => String::new(),
-    };
-    let lib_line = format!(
-        "{} 首{}{}",
-        state.songs.len(),
-        scope_txt,
-        if !state.filter.is_empty() {
-            format!(" · 搜索 \"{}\"", state.filter)
-        } else {
-            String::new()
-        }
-    );
+    // 第 1 行：曲库概况 / 歌单作用域 + 当前分类 + 临时消息
     let msg = if !state.message.is_empty() && now_ms < state.message_at {
         state.message.clone()
     } else {
@@ -1401,24 +1487,52 @@ pub fn render_lines(
         msg
     };
     let left_w = (cols as isize - ui::width(&msg_txt) as isize - 2).max(8) as usize;
-    // 本地库显示音乐目录名；远程库 / 没指定目录显示「远程库」
-    let lib_name: String = if state.lib == "remote" {
-        "远程库".to_string()
+    let left_txt: String = if let Some(scope) = &state.playlist_scope {
+        // 歌单作用域：第一行报歌单名与（过滤后的）首数
+        format!(
+            " ♪ 歌单  {} · {} 首{}",
+            scope,
+            state.view.len(),
+            if !state.filter.is_empty() {
+                format!(" · 搜索 \"{}\"", state.filter)
+            } else {
+                String::new()
+            }
+        )
     } else {
-        match opts.dir.as_deref().filter(|d| !d.is_empty()) {
-            None => "远程库".to_string(),
-            Some(dir) => crate::paths::resolve(dir)
-                .file_name()
-                .map(|x| x.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        }
+        let scope_txt = match eff_dir_filter(state) {
+            Some(d) => format!(" · {}", d),
+            None => String::new(),
+        };
+        let lib_line = format!(
+            "{} 首{}{}",
+            state.songs.len(),
+            scope_txt,
+            if !state.filter.is_empty() {
+                format!(" · 搜索 \"{}\"", state.filter)
+            } else {
+                String::new()
+            }
+        );
+        // 本地库显示音乐目录名；远程库 / 没指定目录显示「远程库」
+        let lib_name: String = if state.lib == "remote" {
+            "远程库".to_string()
+        } else {
+            match opts.dir.as_deref().filter(|d| !d.is_empty()) {
+                None => "远程库".to_string(),
+                Some(dir) => crate::paths::resolve(dir)
+                    .file_name()
+                    .map(|x| x.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            }
+        };
+        format!(
+            " ♪ {}  {}{}",
+            lib_name,
+            lib_line,
+            if state.scanning { " 扫描中…" } else { "" }
+        )
     };
-    let left_txt = format!(
-        " ♪ {}  {}{}",
-        lib_name,
-        lib_line,
-        if state.scanning { " 扫描中…" } else { "" }
-    );
     let mut line1 = String::new();
     line1.push_str(&ui::fg(240));
     line1.push_str(&ui::pad_end(&ui::trunc(&left_txt, left_w), left_w));
@@ -1431,8 +1545,10 @@ pub fn render_lines(
     line1.push(' ');
     out.push(clip_visible(&line1, cols as isize));
 
-    // 分类树只画在列表视图里，而且是左栏顶部（见 render_list）；
+    // 分类树 / 歌单左栏只画在列表视图里（左栏顶部，见 render_list）；
     // 歌词视图寸土寸金，分类靠第 1 行的 `· 中V\眠` 提示。
+    // b / a 面板已经住进左栏：即使在歌词视图里打开，也临时按列表版式画（面板可见，歌词仍在右栏）；
+    // 关掉面板后若还在歌词视图，自动回到歌词画面。
     if state.eq_panel.is_some() {
         render_eq_panel(&mut out, state, cols, rows);
     } else if state.view_mode == "list" {
@@ -1443,7 +1559,7 @@ pub fn render_lines(
         );
     }
 
-    // 底部按键提示（贴底，按键名高亮）
+    // 底部按键提示（贴底，按键名高亮）始终显示；搜索输入框和均衡器面板显示各自的上下文提示。
     let (help_line, help_cursor) = render_help(state, cols);
     out.push(help_line);
 

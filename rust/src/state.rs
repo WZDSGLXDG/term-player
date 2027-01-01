@@ -4,6 +4,7 @@
 use crate::eq::EqState;
 use crate::library::{DirCount, Song};
 use crate::lyrics::{LrcLine, LyricItem};
+use crate::playlists::Playlist;
 use std::collections::HashMap;
 
 /// 当前歌词：与 Node 的 state.lrc 同形（lines / meta / file / score）。
@@ -128,6 +129,11 @@ pub struct State {
     pub loading: bool,
     pub dirty: bool,
     pub remote_loading: bool,
+    // ---- 歌单（外部维护的 .m3u8 文件，位于 <配置目录>/playlists/；程序只读）----
+    /// 扫描到的歌单（按名字排序）；左栏下半部分与按键提示都看它
+    pub playlists: Vec<Playlist>,
+    /// 正在查看的歌单名（`view` 来自该歌单而非曲库）；None = 曲库作用域
+    pub playlist_scope: Option<String>,
 }
 
 impl Default for State {
@@ -161,6 +167,8 @@ impl Default for State {
             loading: false,
             dirty: true,
             remote_loading: false,
+            playlists: Vec::new(),
+            playlist_scope: None,
         }
     }
 }

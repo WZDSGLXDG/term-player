@@ -65,13 +65,14 @@ pwsh -File rust\scripts\release.ps1 -Tag v2026.12.24 -Notes "修复了 xxx"     
 | `src/render.rs` | 一帧构造与差分重绘：进度条、歌词区、列表区（三列/两列/单列）、分类树、均衡器面板、底部提示条 |
 | `src/config.rs` | `config.json` 读写（原子写、损坏保护、10 秒节流、大小写无关 `pathKey` 续播）、配置目录定位 |
 | `src/library.rs` / `src/paths.rs` | 扫描、多级分类树、过滤/分组/排序、路径键 |
+| `src/playlists.rs` | 歌单 `.m3u8` 读写与解析、条目 → 歌曲（本地绝对路径；远程 `tp://remote/<百分号编码 rel_path>`；相对路径/UTF-16LE/唯一文件名兜底）；目录 `<配置目录>/playlists/` |
 | `src/probe.rs` | ffprobe 探测、并发上限、磁盘缓存 `meta-cache.json`、失败 3 次不再重试 |
 | `src/lyrics.rs` | 歌词查找/评分/编码回退/`[offset:]`/头部噪声剥离 |
 | `src/remote.rs` | share-music 客户端：`/api/list`、`/api/lyrics`、`/media?...&br=`，平台 TLS 后端 |
 | `src/eq.rs` / `src/format.rs` / `src/state.rs` / `src/ui.rs` / `src/toolsearch.rs` | 均衡器状态、显示名、运行期状态、宽度规则、找 mpv/ffprobe |
 | `src/selftest.rs` | `--selftest` / `--rendertest` |
 
-测试：`tests/app_behaviour.rs`、`args_and_keys.rs`、`golden_frames.rs`（27 帧，`tests/golden/`）、`oneshot_config.rs`、`remote_app.rs`、`remote_http.rs`；
+测试：`tests/app_behaviour.rs`、`args_and_keys.rs`、`golden_frames.rs`（27 帧，`tests/golden/`）、`oneshot_config.rs`、`remote_app.rs`、`remote_http.rs`、`playlists.rs`（歌单：面板/作用域/导入/远程条目/窄屏渲染/左栏 b 面板与常驻歌单列表）；
 `examples/remote_e2e.rs`、`remote_play_e2e.rs` 联调真实 share-music；`scripts/`：打包、Android 交叉构建、`termux-build.sh`、`test-terminal.py`（ConPTY 边界自动化，需 `pip install pywinpty`）。
 
 ## 设计取舍（与早期 Node 对照）
@@ -84,16 +85,17 @@ pwsh -File rust\scripts\release.ps1 -Tag v2026.12.24 -Notes "修复了 xxx"     
 - 远程载入：单次 30 s（本地 4 s）；远程等不到 `file-loaded` 会在同一代内自动重发 `loadfile`，最多 3 次；`mpv 无法打开该文件` 这类偶发错误隔 300 ms 重试。载入 >3 s 时顶栏每秒提示 `正在载入…已等 Ns`（2026-12-22 修）。
 - 元数据按需探测：缓存命中即时补全（一次可补齐可见范围）；冷缓存每次最多新起 3 个 ffprobe，队列每轮继续泵到空为止（2026-12-23 修：之前 `added==0` 就停泵，导致可见行一直 `--:--`）。
 - 路径 fixture 用 `MAIN_SEPARATOR`；golden 比较前把 `\` 归一 `/`（golden 里目录用 `X:/m`）。
+- 歌单（2027-01-01 改为纯外部只读 + 左栏同屏）：歌单只是 `<配置目录>/playlists/*.m3u8` 文件，程序**不再提供任何管理界面**（新建/改名/删除/导入/加歌/移出全部在程序外改文件）——`playlists.rs` 只保留解析与条目→歌曲解析（`parse_m3u8`/`decode_text`/`resolve`/`load_all`，`Resolved { songs, missing }`）；`State` 只剩 `playlists`、`playlist_scope` 两个字段（删除 `PlaylistPanelMode`/`PlaylistPrompt`/`playlist_panel`/`playlist_prompt`/`playlist_confirm_delete` 等）。**左栏**：`render_dir_tree` 永远画上半部分分类树（歌单作用域时不亮任何分类，`render_dir_bar` 同理），`render_playlist_section(state, cols, budget)` 画下半部分（空行 + ` 歌单 N 个` + ` 名字 N 首`，当前歌单用 `dir_chip` 蓝底高亮；预算不够围绕当前开窗，标题显示 `当前/总数`）；`render_list` 把两者拼成同一列 `tree_lines`（预算 `sidebar_avail = rows-5`），没有 `b/a` 面板、没有常驻列表/面板切换。**选择**：`[` / `]` → `App::cycle_sidebar(step)`，在 `全部 → state.dirs 各节点 → state.playlists…` 里一路循环回绕：落在分类 = 设 `dir_filter` + `apply_filter`（在歌单里则先 `exit_playlist_scope`）；落在歌单 = `activate_playlist`；每次切换前 `refresh_playlists()` 重读文件（外部改动即时生效；若当前歌单被删/改名则 `refresh_playlists` 里安静退回曲库）；切完 `save_play_state(true)`。`Esc` 在歌单里 `exit_playlist_scope(true)` 回曲库；`activate_playlist` 不再清理面板字段；保留 `config.playlist` 重启恢复（`restore_playlist_scope`）。`help_items`：删除面板分支与 `b/a/x`，`[]` 说明在有歌单时显示 `分类/歌单`（无歌单时仍 `分类`，旧 golden 不变），歌单作用域追加 `Esc 回曲库`；空态提示改为「（[ ] 换歌单，Esc 回曲库）」。
 
 ## 验证结果
 
-最新（2026-12-23 清理 Node 后）：
+最新（2027-01-01 歌单改回纯外部只读 + 左栏同屏后）：
 
 - `cargo fmt --check` 通过；`cargo clippy --all-targets -- -D warnings` 0 警告。
-- `cargo test`：**102 passed / 0 failed**（62 lib + 19 `app_behaviour` + 11 `args_and_keys` + 3 `remote_http` + 2 `remote_app` + 4 `oneshot_config` + 1 `golden_frames`(27 帧)）；Windows 专属 `backend::tests::job_object_kills_child_when_handle_closes` 使 WSL/Linux 上为 101/0。
+- `cargo test`：**116 passed / 0 failed**（68 lib + 21 `app_behaviour` + 11 `args_and_keys` + 1 `golden_frames`(27 帧) + 4 `oneshot_config` + 6 `playlists` + 2 `remote_app` + 3 `remote_http`）；Windows 专属 `backend::tests::job_object_kills_child_when_handle_closes` 使 WSL/Linux 上为 115/0。`?` 已不是快捷键（`app_behaviour::question_mark_is_no_longer_a_hints_toggle`：`?` 不写配置、不产生消息，搜索框里仍是普通字符；配置不再写 `showHints`）。退出与歌单持久化回归：`app_behaviour::tick_after_quit_does_not_render_or_touch_state`（quit 后 tick 不渲染、帧缓存不动；正常 tick 照常出整帧）、`playlists::playlist_scope_is_remembered_across_restarts_until_esc`（进入歌单保存 `playlist=通勤`；模拟重启恢复作用域与 m3u8 顺序、提示已恢复、左栏常驻歌单列表；Esc 回曲库写回 `null`；重启回曲库；歌单不存在恢复失败留曲库）。歌单测试（`tests/playlists.rs` 6 项）：`sidebar_shows_folder_tree_and_playlists_together`（左栏上半分类树 + 下半歌单区同屏、只有一个高亮项、无 `b/a/x` 管理键、`[]` 说明为 `分类/歌单`）；`bracket_keys_cycle_category_tree_then_playlists_and_wrap`（`]` 一圈 = 各分类 → 各歌单 → 回全部；`[` 反向；歌单内 m3u8 顺序；`Esc` 回曲库保留分类；`bax` 无副作用且不改写文件）；`external_edits_are_reloaded_on_cycle_and_deleted_scope_falls_back`（程序外改歌单/新增/删除文件，按 `[` `]` 重读即时生效；当前歌单被删安静退回曲库；清空歌单后提示复原）；`playlist_scope_is_remembered_across_restarts_until_esc`（`]` 进歌单写 `config.playlist`、模拟重启恢复顺序/提示/左栏、`Esc` 后写 `null`、歌单不存在不恢复）；`playlist_entries_missing_remote_and_read_only`（本地+远程+缺失条目解析顺序、`N 首找不到`、左栏按条目数、文件一字不改）；`playlist_sidebar_layout_is_sane_across_widths_and_long_lists`（21 张歌单含超长名，140–20 列 × 30–10 行不超宽不超行，窗口标题 `歌单 21 个 · 17/21`，无歌单时无歌单区）。`playlists.rs` 单测 6 项：解析/注释/EXTINF、远程前缀+百分号解码与 roundtrip、UTF-16LE/UTF-8 BOM、本地绝对/相对/文件名兜底/missing、远程+空库 missing、`load_all` 只读外部 m3u8（排序/忽略非 m3u8/前后文件不变）。
 - `--rendertest` 矩阵（120/100/80/76/70/60/40 × 30/24/20/18 = 28 组）：超宽 0 行；单元测试另覆盖 120/100/84/80/76/70/60/40/20 列 × 30/24/20/18/10 行。
 - 真实库（222 首）`--selftest` 约 7 s 全过（扫描 / 元数据 / 歌词 / mpv 播放 / seek / 暂停 / 倍速 / 暂停载入 / 文件监视），前后 config/meta 哈希不变。
-- 终端边界自动化 `scripts/test-terminal.py`：非 TTY rc=1 + 提示、无 alt-screen；Ctrl+C 约 0.4 s 退出 0 并恢复终端、无 panic；resize 140x40→100x30 约 0.8 s 整帧重绘到 30 行。3/3。
+- 终端边界自动化 `scripts/test-terminal.py`：非 TTY rc=1 + 提示、无 alt-screen；Ctrl+C 约 0.4 s 退出 0 并恢复终端、无 panic；resize 140x40→100x30 约 0.8 s 整帧重绘到 30 行；播放中按 `q`：退出 0 且 `LEAVE_ALT` 之后没有任何字节（旧 bug 会多出一帧进度条）。4/4。
 - 远程实测：`examples/remote_e2e.rs` 扫描 221 首约 190–230 ms；`remote_play_e2e.rs` 校验 `/media` Range 206 / `audio/mpeg` / ID3 并驱动 mpv 播放/seek/暂停/恢复（Windows 与 WSL 均过）。
 - Windows 10（19045）+ Windows Terminal / PowerShell 7 真实 TUI 实测（键盘、列表/歌词视图、EQ、退出恢复）。PowerShell 5.1 不再支持（控制台不解析 alt-screen）。
 - Linux：WSL Ubuntu 24.04 原生 `cargo build --release` / `cargo test` / `--selftest` / `--rendertest` 均通过（无 libssl-dev）。

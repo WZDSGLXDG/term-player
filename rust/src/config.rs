@@ -236,6 +236,7 @@ pub struct BackendSnapshot {
 pub fn play_state_record(
     eq_state: &EqState,
     view_mode: &str,
+    playlist_scope: Option<&str>,
     dir_filter: Option<&str>,
     playing: Option<&Song>,
     backend: Option<&BackendSnapshot>,
@@ -258,6 +259,13 @@ pub fn play_state_record(
     patch.insert("eqTreble".into(), Value::from(eq_state.treble));
     patch.insert("eqLimit".into(), Value::Bool(eq_state.limit));
     patch.insert("viewMode".into(), Value::String(view_mode.to_string()));
+    patch.insert(
+        "playlist".into(),
+        match playlist_scope {
+            Some(n) if !n.is_empty() => Value::String(n.to_string()),
+            _ => Value::Null,
+        },
+    );
     patch.insert(
         "dirFilter".into(),
         match dir_filter {
@@ -476,9 +484,10 @@ mod tests {
             duration: 200.0,
             position: 50.0,
         };
-        let rec = play_state_record(&eq_state, "lyrics", None, Some(&s), Some(&be));
+        let rec = play_state_record(&eq_state, "lyrics", None, None, Some(&s), Some(&be));
         assert!(!rec.contains_key("last"));
         assert_eq!(rec.get("volume").unwrap(), &Value::from(100));
+        assert_eq!(rec.get("playlist").unwrap(), &Value::Null);
         // 已载入：写 last；开头 3 秒内归 0
         let be2 = BackendSnapshot {
             volume: 100.0,
@@ -487,7 +496,7 @@ mod tests {
             duration: 200.0,
             position: 2.0,
         };
-        let rec2 = play_state_record(&eq_state, "lyrics", None, Some(&s), Some(&be2));
+        let rec2 = play_state_record(&eq_state, "lyrics", None, None, Some(&s), Some(&be2));
         let last = rec2.get("last").unwrap().as_object().unwrap();
         assert_eq!(last.get("position").unwrap(), &Value::from(0));
         // 正常位置
@@ -498,10 +507,18 @@ mod tests {
             duration: 200.0,
             position: 50.6,
         };
-        let rec3 = play_state_record(&eq_state, "lyrics", Some("中V"), Some(&s), Some(&be3));
+        let rec3 = play_state_record(
+            &eq_state,
+            "lyrics",
+            Some("通勤"),
+            Some("中V"),
+            Some(&s),
+            Some(&be3),
+        );
         let last3 = rec3.get("last").unwrap().as_object().unwrap();
         assert_eq!(last3.get("position").unwrap(), &Value::from(51));
         assert_eq!(rec3.get("dirFilter").unwrap(), &Value::from("中V"));
+        assert_eq!(rec3.get("playlist").unwrap(), &Value::from("通勤"));
         // 结尾 5 秒内归 0
         let be4 = BackendSnapshot {
             volume: 100.0,
@@ -510,9 +527,10 @@ mod tests {
             duration: 200.0,
             position: 198.0,
         };
-        let rec4 = play_state_record(&eq_state, "lyrics", None, Some(&s), Some(&be4));
+        let rec4 = play_state_record(&eq_state, "lyrics", None, None, Some(&s), Some(&be4));
         let last4 = rec4.get("last").unwrap().as_object().unwrap();
         assert_eq!(last4.get("position").unwrap(), &Value::from(0));
+        assert_eq!(rec4.get("playlist").unwrap(), &Value::Null);
     }
 
     #[test]

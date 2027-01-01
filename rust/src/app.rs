@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
@@ -18,6 +18,7 @@ use crate::format::song_artist;
 use crate::library::{self, Song};
 use crate::lyrics::{self, LyricsCache};
 use crate::paths;
+use crate::playlists::{self, EntryKind};
 use crate::probe::ProbeStore;
 use crate::remote;
 use crate::render;
@@ -589,11 +590,16 @@ pub struct App {
     pub rows: usize,
     pub last_fs_poll: u64,
     pub last_lrc_poll: u64,
+    /// `<配置目录>/playlists/`：外部维护的 .m3u8 歌单文件所在目录（只读）
+    pub playlists_dir: PathBuf,
+    /// 当前歌单作用域下、未经搜索过滤的歌曲（与 state.view 对应）
+    pub playlist_songs: Vec<Song>,
 }
 
 impl App {
     pub fn new(opts: Opts, cfg: ConfigStore) -> Self {
         let ffprobe = find_tool("ffprobe");
+        let playlists_dir = playlists::playlists_dir(&cfg.path);
         Self {
             state: State::default(),
             opts,
@@ -627,6 +633,8 @@ impl App {
             rows: 30,
             last_fs_poll: 0,
             last_lrc_poll: 0,
+            playlists_dir,
+            playlist_songs: Vec::new(),
         }
     }
 
@@ -655,6 +663,11 @@ impl App {
             }
         }
         for s in &mut self.state.view {
+            if s.path == path {
+                f(s);
+            }
+        }
+        for s in &mut self.playlist_songs {
             if s.path == path {
                 f(s);
             }
@@ -754,6 +767,167 @@ impl App {
         }
     }
 
+    // ---------------- 歌单（外部维护的 .m3u8 文件，只读） ----------------
+    /// 从 `<配置目录>/playlists/` 重新读取全部 `.m3u8`（程序只读；新增/改名/删除歌单都在程序外改文件）。
+    pub fn refresh_playlists(&mut self) {
+        self.state.playlists = playlists::load_all(&self.playlists_dir);
+        // 作用域歌单被外部删掉/改名 → 安静退回曲库
+        if let Some(scope) = self.state.playlist_scope.clone() {
+            if !self.state.playlists.iter().any(|p| p.name == scope) {
+                self.exit_playlist_scope(false);
+            }
+        }
+        self.state.dirty = true;
+    }
+
+    /// 重新按当前歌单的 entries 解析歌曲（本地/远程库变化后都要调）。
+    fn reload_scope_songs(&mut self) -> usize {
+        let Some(scope) = self.state.playlist_scope.clone() else {
+            return 0;
+        };
+        let Some(p) = self
+            .state
+            .playlists
+            .iter()
+            .find(|p| p.name == scope)
+            .cloned()
+        else {
+            return 0;
+        };
+        let r = playlists::resolve(
+            &p.entries,
+            &self.state.local_songs,
+            &self.state.remote_songs,
+            &self.playlists_dir,
+            self.opts.dir.as_deref(),
+        );
+        let prev = self.state.view.get(self.state.sel).map(|s| s.path.clone());
+        self.playlist_songs = r.songs;
+        self.apply_filter();
+        if let Some(pp) = prev {
+            if let Some(i) = self.state.view.iter().position(|s| s.path == pp) {
+                self.state.sel = i;
+            }
+        }
+        r.missing
+    }
+
+    /// 进入歌单作用域：`view` 改由该歌单提供，n/p、自动切歌、随机、搜索都沿用现有逻辑。
+    pub fn activate_playlist(&mut self, idx: usize) {
+        let Some(p) = self.state.playlists.get(idx).cloned() else {
+            self.say("没有这个歌单（按 [ ] 切换）", 2000);
+            return;
+        };
+        self.state.playlist_scope = Some(p.name.clone());
+        self.state.filter.clear();
+        self.state.sel = 0;
+        self.state.shuffle_deck.clear();
+        let missing = self.reload_scope_songs();
+        if let Some(cur) = &self.state.playing {
+            if let Some(i) = self.state.view.iter().position(|s| s.path == cur.path) {
+                self.state.sel = i;
+            }
+        }
+        let has_remote = p.entries.iter().any(|e| e.kind == EntryKind::Remote);
+        if has_remote
+            && self.state.remote_songs.is_empty()
+            && self.opts.remote.is_some()
+            && !self.state.remote_loading
+        {
+            self.load_remote_library(false);
+        }
+        let n = self.state.view.len();
+        let msg = if missing > 0 {
+            format!("歌单「{}」：{} 首（{} 首找不到）", p.name, n, missing)
+        } else {
+            format!("歌单「{}」：{} 首", p.name, n)
+        };
+        self.say(&msg, 2500);
+        self.state.dirty = true;
+    }
+
+    /// 退出歌单作用域，回到当前曲库（保留原来的分类过滤）。
+    pub fn exit_playlist_scope(&mut self, announce: bool) {
+        if self.state.playlist_scope.take().is_none() {
+            return;
+        }
+        self.playlist_songs.clear();
+        self.state.filter.clear();
+        self.state.sel = 0;
+        self.state.shuffle_deck.clear();
+        self.state.songs = if self.state.lib == "remote" {
+            self.state.remote_songs.clone()
+        } else {
+            self.state.local_songs.clone()
+        };
+        self.rebuild_dirs();
+        self.apply_filter();
+        if announce {
+            self.say("已回到曲库", 1500);
+        }
+        self.state.dirty = true;
+    }
+
+    /// 启动时恢复上次所在的歌单（`config.json` 的 `playlist` 字段）。
+    /// 歌单已被删/改名就返回 false，安静地留在曲库。
+    /// 本地库此时已经扫描完；纯远程条目要等 `poll_remote` 回来后由它再解析一次。
+    pub fn restore_playlist_scope(&mut self, name: &str) -> bool {
+        let Some(idx) = self.state.playlists.iter().position(|p| p.name == name) else {
+            return false;
+        };
+        self.activate_playlist(idx);
+        let n = self.state.view.len();
+        self.say(&format!("已恢复上次的歌单「{}」：{} 首", name, n), 2500);
+        true
+    }
+
+    /// `[` / `]`：在左栏这一列里一路循环——全部 → 分类各节点 → 各歌单 → 全部。
+    /// 停在分类 = 曲库视图（该分类）；停在歌单 = 进入歌单作用域。每次切换前重新读一遍歌单文件。
+    pub fn cycle_sidebar(&mut self, step: i32) {
+        self.refresh_playlists();
+        let mut names: Vec<Option<String>> = vec![None];
+        for d in &self.state.dirs {
+            names.push(Some(d.name.clone()));
+        }
+        let ncat = names.len();
+        let total = ncat + self.state.playlists.len();
+        if total <= 1 {
+            return;
+        }
+        let cur = if let Some(scope) = &self.state.playlist_scope {
+            self.state
+                .playlists
+                .iter()
+                .position(|p| &p.name == scope)
+                .map(|i| ncat + i)
+                .unwrap_or(0)
+        } else {
+            names
+                .iter()
+                .position(|n| *n == self.state.dir_filter)
+                .unwrap_or(0)
+        };
+        let next = (cur as i32 + step).rem_euclid(total as i32) as usize;
+        if next < ncat {
+            if self.state.playlist_scope.is_some() {
+                self.exit_playlist_scope(false);
+            }
+            self.state.dir_filter = names[next].clone();
+            self.apply_filter();
+            let label = self
+                .state
+                .dir_filter
+                .clone()
+                .unwrap_or_else(|| "全部".to_string());
+            let n = self.state.view.len();
+            self.say(&format!("分类：{}（{} 首）", label, n), 1600);
+            self.state.dirty = true;
+        } else {
+            self.activate_playlist(next - ncat);
+        }
+        self.save_play_state(true);
+    }
+
     // ---------------- 库 ----------------
     /// 对应 Node `resolveLyricDirs`：显式目录 + 曲库 + 父目录下的常见歌词目录，小写去重，只留存在的目录。
     pub fn resolve_lyric_dirs(&self, music_dir: &str) -> Vec<String> {
@@ -836,6 +1010,10 @@ impl App {
         self.state.local_songs = new_list;
         if self.state.lib == "local" {
             self.state.songs = self.state.local_songs.clone();
+        }
+        if self.state.playlist_scope.is_some() {
+            self.reload_scope_songs();
+        } else if self.state.lib == "local" {
             self.rebuild_dirs();
             self.apply_filter();
         }
@@ -884,6 +1062,21 @@ impl App {
 
     pub fn apply_filter(&mut self) {
         let f = self.state.filter.trim().to_lowercase();
+        // 歌单作用域：view 来自歌单（保持 m3u8 里的顺序），搜索只在歌单内过滤。
+        if self.state.playlist_scope.is_some() {
+            let view: Vec<Song> = self
+                .playlist_songs
+                .iter()
+                .filter(|s| f.is_empty() || Self::song_matches(s, &f))
+                .cloned()
+                .collect();
+            self.state.view = view;
+            if self.state.sel >= self.state.view.len() {
+                self.state.sel = self.state.view.len().saturating_sub(1);
+            }
+            self.state.shuffle_deck.clear();
+            return;
+        }
         let base: Vec<Song> = self
             .state
             .songs
@@ -898,12 +1091,7 @@ impl App {
             base
         } else {
             base.into_iter()
-                .filter(|s| {
-                    let album = s.meta.as_ref().map(|m| m.album.clone()).unwrap_or_default();
-                    let hay = format!("{} {} {} {}", s.base, s.name, song_artist(s), album)
-                        .to_lowercase();
-                    hay.contains(&f)
-                })
+                .filter(|s| Self::song_matches(s, &f))
                 .collect()
         };
         let rank: HashMap<String, usize> = self
@@ -920,6 +1108,12 @@ impl App {
             self.state.sel = self.state.view.len().saturating_sub(1);
         }
         self.state.shuffle_deck = Vec::new();
+    }
+
+    fn song_matches(s: &Song, f: &str) -> bool {
+        let album = s.meta.as_ref().map(|m| m.album.clone()).unwrap_or_default();
+        let hay = format!("{} {} {} {}", s.base, s.name, song_artist(s), album).to_lowercase();
+        hay.contains(f)
     }
 
     pub fn in_dir(song: &Song, name: &str) -> bool {
@@ -978,6 +1172,10 @@ impl App {
     }
 
     pub fn switch_lib(&mut self) {
+        // 在歌单里按 r：先退出歌单作用域，再按原来的逻辑切本地/远程库。
+        if self.state.playlist_scope.is_some() {
+            self.exit_playlist_scope(false);
+        }
         let other = if self.state.lib == "local" {
             "remote"
         } else {
@@ -1368,19 +1566,32 @@ impl App {
                 match res {
                     Ok(songs) => {
                         self.state.remote_songs = songs;
-                        if self.state.lib == "remote"
-                            || (self.state.local_songs.is_empty() && self.state.songs.is_empty())
-                        {
-                            self.state.lib = "remote".to_string();
-                            self.state.songs = self.state.remote_songs.clone();
-                            self.rebuild_dirs();
-                            self.apply_filter();
-                            self.state.sel = 0;
-                            let n = self.state.remote_songs.len();
-                            self.say(&format!("已连上远程库（{} 首）", n), 3000);
-                        }
-                        if self.remote_announce {
-                            self.switch_lib();
+                        if self.state.playlist_scope.is_some() {
+                            // 歌单里的远程条目现在能解析了；顺带把库状态切对（退出歌单后是远程库）
+                            if self.state.local_songs.is_empty() && self.state.lib == "local" {
+                                self.state.lib = "remote".to_string();
+                                self.state.songs = self.state.remote_songs.clone();
+                            }
+                            let _ = self.reload_scope_songs();
+                            if self.remote_announce {
+                                self.switch_lib();
+                            }
+                        } else {
+                            if self.state.lib == "remote"
+                                || (self.state.local_songs.is_empty()
+                                    && self.state.songs.is_empty())
+                            {
+                                self.state.lib = "remote".to_string();
+                                self.state.songs = self.state.remote_songs.clone();
+                                self.rebuild_dirs();
+                                self.apply_filter();
+                                self.state.sel = 0;
+                                let n = self.state.remote_songs.len();
+                                self.say(&format!("已连上远程库（{} 首）", n), 3000);
+                            }
+                            if self.remote_announce {
+                                self.switch_lib();
+                            }
                         }
                     }
                     Err(e) => {
@@ -1661,6 +1872,10 @@ impl App {
                 true
             }
             KEY_ESC => {
+                if self.state.playlist_scope.is_some() {
+                    self.exit_playlist_scope(true);
+                    return true;
+                }
                 self.state.view_mode = if self.state.view_mode == "list" {
                     "lyrics".to_string()
                 } else {
@@ -1733,8 +1948,8 @@ impl App {
                 self.change_speed(1);
                 self.save_play_state(false);
             }
-            "[" => self.cycle_dir(-1),
-            "]" => self.cycle_dir(1),
+            "[" => self.cycle_sidebar(-1),
+            "]" => self.cycle_sidebar(1),
             "j" => {
                 if len > 0 {
                     self.state.sel = (self.state.sel + 1).min(len - 1);
@@ -1839,6 +2054,7 @@ impl App {
         let patch = config::play_state_record(
             &self.state.eq,
             &self.state.view_mode,
+            self.state.playlist_scope.as_deref(),
             self.state.dir_filter.as_deref(),
             self.state.playing.as_ref(),
             snap.as_ref(),
@@ -1848,6 +2064,11 @@ impl App {
 
     // ---------------- 主循环 ----------------
     pub fn tick(&mut self, cols: usize, rows: usize) {
+        // 退出后（quit/cleanup 已离开备用屏）绝不能再渲染一帧：那会把进度条画回主屏，
+        // 留在 shell 提示符上面（`q` 恰好落在 50ms tick 窗口时会触发）。
+        if self.cleaned || self.exit_code.is_some() {
+            return;
+        }
         let now = now_ms();
         self.cols = cols;
         self.rows = rows;
@@ -1918,6 +2139,9 @@ impl App {
     }
 
     pub fn render_frame(&mut self, now: u64) {
+        if self.cleaned {
+            return;
+        }
         let frame = render::render_lines(
             &self.state,
             self.backend.as_deref(),
@@ -2115,6 +2339,10 @@ impl App {
                     break;
                 }
             }
+            // 按键里可能已经 quit()（cleanup 已发过 LEAVE_ALT）：立刻退出循环，不能再去 tick 渲染。
+            if self.exit_code.is_some() {
+                break;
+            }
             if last_tick.elapsed() >= Duration::from_millis(50) {
                 last_tick = std::time::Instant::now();
                 self.tick(self.cols, self.rows);
@@ -2207,6 +2435,7 @@ pub fn run_main(argv: &[String]) -> i32 {
     let map = cfg.load();
     let mut app = App::new(opts, cfg);
     merge_config_into_opts(&mut app.opts, &mut app.state, &map);
+    app.refresh_playlists();
     if app.opts.forget {
         let mut patch = Map::new();
         patch.insert("last".into(), Value::Null);
@@ -2321,6 +2550,10 @@ pub fn run_main(argv: &[String]) -> i32 {
         app.state.songs = app.state.remote_songs.clone();
         app.rebuild_dirs();
         app.apply_filter();
+    }
+    // 上次在歌单里按 q 退出：重新打开时回到那张歌单，而不是掉回曲库（`Esc` 才是回曲库）。
+    if let Some(name) = map.get("playlist").and_then(|v| v.as_str()) {
+        app.restore_playlist_scope(name);
     }
     app.state.sel = 0;
     let last = map.get("last");

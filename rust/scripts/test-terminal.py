@@ -5,6 +5,8 @@ Verifies:
   1. non-TTY startup: prints the friendly hint, exit code 1, no alt-screen output;
   2. Ctrl+C inside the TUI: leaves alt screen, shows cursor and exits 0 quickly;
   3. resize while running: the player redraws for the new size, then q exits 0 cleanly.
+  4. q while playing: the program writes nothing after leaving the alt screen
+     (a frame rendered after LEAVE_ALT used to leave the progress bar on the shell screen).
 
 Requires: Python 3 + pywinpty (pip install pywinpty).
 Config is isolated in a temporary TP_CONFIG_DIR so the repository config is untouched.
@@ -195,8 +197,37 @@ def main():
         if t:
             t.kill()
 
+    # 4. quit while playing: no output may follow leaving the alt screen
+    t = None
+    try:
+        t = Tui([a.rust, a.library], cfgdir, base_env, 40, 140)
+        frame = t.wait_for('♪', 10.0)
+        time.sleep(0.5)
+        t.p.write(' ')  # start playback: the progress bar is redrawn on every tick while playing
+        time.sleep(1.3)
+        t.p.write('q')
+        exited = t.wait_exit(3.0)
+        time.sleep(0.3)
+        raw = t.text()
+        status = t.p.exitstatus if exited else None
+        i = raw.rfind(ALT_LEAVE)
+        after = raw[i + len(ALT_LEAVE):] if i >= 0 else None
+        ok = frame and exited and status == 0 and i >= 0 and CURSOR_SHOW in raw \
+            and after == '' and 'panicked' not in raw
+        print('[%s] q while playing: frame=%s exit=%s status=%s alt-left=%s trailing-bytes=%s' % (
+            'PASS' if ok else 'FAIL', frame, exited, status, i >= 0,
+            len(after) if after is not None else None))
+        if not ok:
+            fails.append('quit-while-playing')
+            print('    bytes after LEAVE_ALT: %r' % (after[:200] if after else after))
+    except Exception as e:
+        fails.append('quit-while-playing'); print('[FAIL] quit-while-playing:', e)
+    finally:
+        if t:
+            t.kill()
+
     shutil.rmtree(cfgdir, ignore_errors=True)
-    print('terminal checks: %d passed, %d failed' % (3 - len(fails), len(fails)))
+    print('terminal checks: %d passed, %d failed' % (4 - len(fails), len(fails)))
     sys.exit(1 if fails else 0)
 
 

@@ -82,3 +82,52 @@ Rust 侧自动测试共 **102 项**（`cargo test`，Windows，2026-12-23 清理
 
 - Node 清理：删除 `player.js` / `lib/` / `test/` / `play.cmd` / 根 `pack-release.ps1` / `install-tp-node.cmd` / `install-tp-rs.cmd` / `gen-golden.js` / `bench.ps1` / `bench-firstframe.py`；`install-tp.cmd` 只绑 Rust；帮助文案改 `tp`；仓库根标记改 `rust/Cargo.toml`。旧 Node 断言基线 438 条不再运行，golden 27 帧仍逐行约束渲染。
 - 元数据队列停泵修复：`kick_meta` 改为 `added > 0 || !meta_queue.is_empty()` 时都 `pump_meta`；`pump_meta` 每轮最多新起 3 个 ffprobe、缓存命中一次补完（最多 256 步）。新增 `app_behaviour::meta_queue_keeps_pumping_after_first_batch_from_disk_cache`（`cargo test` 102/0：62 lib + 19 + 11 + 1 + 4 + 2 + 3；WSL 101/0）。探针验证：列表可见行 15–38 全部显示真实时长（修复前均 `--:--`，仅 3 行有值）。
+
+## 2026-12-30：歌单（.m3u8 文件 + 面板）
+
+- 新增 `src/playlists.rs` + `tests/playlists.rs`：`.m3u8` 读写/解析/条目→歌曲、面板新建/改名/删除（两段确认）/同名拒绝、`a` 加入歌单写 m3u8、歌单作用域内 `n/p`/自动切歌/随机/搜索且保持 m3u8 顺序、`x` 移出、`Esc` 回曲库、远程条目 `tp://remote/…` 往返、缺失条目保留、导入外部 `.m3u8`（绝对/相对路径规范化、同名拒绝、非 m3u8 拒绝）、20–100 列 × 10/24 行各状态不超宽。
+- 测试数：`cargo test` **116 passed / 0 failed**（69 lib + 20 `app_behaviour` + 11 `args_and_keys` + 1 `golden_frames` + 4 `oneshot_config` + 6 `playlists` + 2 `remote_app` + 3 `remote_http`）；WSL/Linux 115/0（Windows 专属 Job Object 测试少 1 个）。
+- 真实 PTY（临时 config，`--ao null`）：新建「通勤」→ 加两首 → 面板播放 → `n` 切歌 → `x` 移出 → `Esc` 回曲库 → `q` 退出 0；屏幕回放确认标题/列表/输入框/面板布局正确（修掉过一次「歌单歌单」标题重复）。
+
+## 2026-12-30：帮助条 `?` 显示/隐藏
+
+- 新增 `State.show_hints`（config `showHints`，默认 true；`play_state_record` 写入、`merge_config_into_opts` 读回）；`handle_action_key("?")` → `toggle_hints()`（立即 force 写盘 + 顶部消息提示如何恢复）；`help_items` 普通/歌单作用域末尾加 `? 提示`；`render_lines` 在 `contextual_help || show_hints` 时画提示条，隐藏时底行为空；搜索输入框/歌单输入框/歌单面板/均衡器面板的上下文提示不受影响。
+- 测试：`app_behaviour::question_mark_toggles_hints_and_persists`、`render::tests::hints_can_be_hidden_but_contextual_help_stays`；golden 中 200 列宽的 `list__200x30` / `lyrics__200x30` 两帧末行加入 `? 提示` 并更新（其余 25 帧不变）。`cargo test` **116 passed / 0 failed**（69 lib + 20 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http）；WSL 115/0；fmt/clippy 通过；真实 PTY 隐藏/恢复/上下文提示保留全部通过。
+
+## 2026-12-30：歌单模式左栏 + 歌单操作提示
+
+- `render_playlist_tree`：歌单作用域下列表视图左栏由分类树换成歌单列表（` 歌单 N 个` 标题 + 每行 ` 名字 N 首`，当前歌单 `dir_chip` 蓝色高亮；行预算 `(rows-11).clamp(3,16)`，超出时窗口跟随当前、标题显示 `当前/总数`）；三列/两列/堆叠退档规则与曲库模式一致，堆叠时歌单列表在列表上方。
+- `help_items` 的歌单作用域改为专门一组歌单操作提示：`空格 播/停`、`m <模式>`、`↑↓ 选曲`、`np 切歌`、`x 移出`、`[] 换歌单`、`Esc 回曲库`、`b 管理歌单`、`a 加入歌单`、`/ 搜索`、`? 提示`；不再混入 `倍速/音量/均衡/分类/r/l/q` 等曲库提示（这些键仍可用）；`b` 面板与 `a` 面板打开时仍是各自的面板提示。
+- `app.rs::dir_step` 在歌单作用域改为 `cycle_playlist(step)`：`[`/`]` 在所有歌单里循环换歌单（`activate_playlist`：重解析条目、跟到正在播放的歌、清当前搜索、保留曲库 `dir_filter`、提示 `歌单「X」：N 首`）；曲库模式 `[]` 仍是切换分类；旧提示「歌单里不能切分类」移除。
+- 测试：`tests/playlists.rs::scope_sidebar_lists_playlists_and_brackets_switch_between_them`（歌单模式左栏文本、当前高亮 ANSI、三列布局、`]`/`[` 循环与 view/标题/高亮跟随、`dir_filter` 不变、`b` 面板默认选中当前歌单、底栏为歌单提示且不含分类/倍速、回曲库后分类树与曲库提示恢复、100/80/60/40/20 列 × 30/24/10 行不超宽）；更新旧 `add_panel_writes_...` 中 `[]` 的断言。`cargo test` **116 passed / 0 failed**（69 lib + 20 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http）；WSL 115/0；fmt/clippy 通过；真实 PTY 全流程通过（见 PLAN 2026-12-30 条）。
+
+## 2026-12-30：歌单左栏改版——b 面板住进左栏，[] 恢复切分类
+
+- 说明：上一节「歌单模式左栏 + 歌单操作提示」的 `[]` 换歌单 / 专门底栏设计是中间版本，已按用户澄清撤销并以本节为准。
+- `render_playlist_panel_sidebar`（取代旧 `render_playlist_panel`）：`b` 管理 / `a` 加入面板画在左栏（取代分类树），中间歌曲 / 右栏歌词保持可见；`playlist_window` 与常驻列表共用行预算/开窗；Manage 选中行 `▶` 亮青加粗，AddSong 标题 `＋ 添加到歌单 [歌名]` 按栏宽截断；按键仍走原 `handle_playlist_panel_key`（↑↓/Enter/n/r/d/i/Esc/b 逻辑和面板提示都不变）。
+- `render_list` 左栏三选一：`playlist_panel`（面板）> `playlist_scope`（常驻歌单列表，当前 `dir_chip` 高亮）> 曲库分类树；`render_lines` 在 `playlist_panel.is_some()` 时即使 lyrics 视图也临时按列表版式画（关面板自动回歌词视图）；`dir_step` 恢复「歌单里不能切分类（按 Esc 回曲库）」并删除 `cycle_playlist`；`help_items` 歌单视图（面板关闭）恢复旧版常规播放提示 + x/b/Esc/?，面板打开时仍是面板那组。
+- 测试：`tests/playlists.rs` 改为 `b_panel_lives_in_left_sidebar_and_keeps_old_panel_keys`、`b_in_lyrics_view_uses_list_layout_then_returns_to_lyrics`、`sidebar_playlist_panel_and_scope_render_sane_across_widths`，`add_panel_writes_...` 的 `[]` 断言恢复为「不能切分类」。`cargo test` **118 passed / 0 failed**（69 lib + 20 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 8 playlists + 2 remote_app + 3 remote_http）；WSL 117/0；fmt/clippy 通过；`--selftest --ao null` 6.78s 全过、`--rendertest --ao null` 28 组 0 超宽；真实 PTY 全流程通过（见 PLAN 2026-12-30 末条）。
+
+## 2026-12-30 晚：试用反馈三连修（歌单持久化 / 隐藏提示保留 `?` 开关 / 退出后不再渲染）
+
+- 歌单作用域持久化：`config::play_state_record(..., playlist_scope: Option<&str>, ...)` 写 `playlist`（字符串或 `null`）；`save_play_state` 传入 `state.playlist_scope.as_deref()`；`App::restore_playlist_scope(name)` 找到歌单则 `activate_playlist` + 「已恢复上次的歌单…」、找不到返回 false 留在曲库；`run_main` 在 `rescan(false)` 后、`resume_target` 前按 `map["playlist"]` 恢复；`Esc` 回曲库/歌单被删后保存为 `null`。测试 `playlists::playlist_scope_is_remembered_across_restarts_until_esc`、`config::tests::play_state_record_rules`（`playlist` 写入/清空）。
+- 隐藏提示后仍可恢复：`render_lines` 在 `show_help == false` 时末行改由 `hint_toggle_line(cols)` 生成——只有 ` ? 提示 ` 开关（亮青键名 + 深灰底；cols 太窄返回空串）；`render::tests::hints_can_be_hidden_but_contextual_help_stays` 断言隐藏后末行 trim == `? 提示`、其余提示（搜索/均衡器/歌单面板）照旧、20–120 列 × 30/24/10 行不超宽。golden 27 帧不受影响（默认显示）。
+- 退出后残留进度条根因与修复：`quit()` 设 `exit_code` 后主循环仍会落入 50ms `tick()`，在 `cleanup()` 发出 `LEAVE_ALT` 之后又 `render_frame` 一帧 → 进度条画到主屏。修复：`tick()` 开头 `if self.cleaned || self.exit_code.is_some() { return; }`；`render_frame()` 开头 `if self.cleaned { return; }`；`start_tui` 按键处理之后立即 `if self.exit_code.is_some() { break; }`。回归：`app_behaviour::tick_after_quit_does_not_render_or_touch_state`；`scripts/test-terminal.py` 第 4 项「q while playing」断言 LEAVE_ALT 之后无任何输出 → 4/4。
+- 计数：`cargo test` **120 passed / 0 failed** = 69 lib + 21 `app_behaviour` + 11 `args_and_keys` + 1 `golden_frames` + 4 `oneshot_config` + 9 `playlists` + 2 `remote_app` + 3 `remote_http`；WSL/Linux 119/0。
+
+## 2027-01-01：歌单改回纯外部只读 `.m3u8`，左栏上半分类树 + 下半歌单，同屏用 `[` `]` 循环
+
+- 用户决定（2027-01-01）：「还是转为.m3u8歌单吧，就不在程序搞了，在程序外单独配置歌单。这样程序可以简洁些。然后歌单就在文件夹那一列和文件夹一起显示选择，只是分为上下两个部分」；选择方式：`[` `]` 一路循环。
+- 程序不再写歌单：`playlists.rs` 删 `entry_for`/`format_m3u8`/`write_file`/`sanitize_name`/`Resolved.entry_indices`（只留解析、`resolve{ songs, missing }`、`load_all`）；`state.rs` 删面板/输入/确认字段与类型；`app.rs` 删全部面板/提示输入/加歌/移出/删除方法及 `b`/`a`/`x` 键位。
+- 左栏：`render_list` 里 `tree_lines = render_dir_tree(...) + render_playlist_section(state, tree_cols, sidebar_avail - tree.len())`（`sidebar_avail = rows-5`；有歌单才显示下半；空一行 + ` 歌单 N 个` + ` 名字 N 首`，`dir_chip` 高亮当前歌单；放不下围绕当前开窗、标题 `· cur+1/N`；分类太多退回单行导航条时歌单区仍尽量保留）。歌单作用域时分类树/导航条不高亮任何分类。
+- 选择：`App::cycle_sidebar(step)` —— 候选序列 = `全部` + `state.dirs` 各节点 + `state.playlists` 各歌单，`rem_euclid` 回绕；落分类 = （若在歌单里先 `exit_playlist_scope(false)`）设 `dir_filter` + `apply_filter` + 提示 `分类：X（N 首）`；落歌单 = `activate_playlist`（保持 m3u8 顺序、提示 `歌单「X」：N 首`、远程条目按需加载）；每次先 `refresh_playlists()` 重读（外部编辑/新增/删除即时生效；当前歌单被删则安静退回曲库），最后 `save_play_state(true)`；`Esc` 回曲库/`config.playlist` 重启恢复不变。
+- `help_items`：无面板分支、无 b/a/x；`[]` 在有歌单时显示 `分类/歌单`（无歌单仍 `分类`，27 帧 golden 不变）；歌单作用域尾追加 `Esc 回曲库`；`?` 隐藏后仍只留 `? 提示`（不变）。
+- 测试：`tests/playlists.rs` 重写 6 项（同屏两段+高亮；`[` `]` 全序列/反向/回绕/Esc/`bax` 无副作用/不改写文件；外部编辑/新增/删除即时生效；重启恢复；本地+远程+缺失只读；21 张歌单窄屏窗口化）；`src/playlists.rs` 单测 6 项。`cargo test` **117/0**（69 lib + 21 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http；WSL 116/0）；fmt/clippy 通过；`--selftest --ao null` 7.26 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r32.py` 验证新左栏与 `[` `]` 循环全通过。
+
+
+## 2027-01-01 晚：撤销 `?` 隐藏提示条（帮助条恢复常显）
+
+- 用户：「关于隐藏提示那部分也感觉不需要了，本来是感觉提示键太多，但不久前才想清楚，还是得保持简单」。此前 2026-12-30「帮助条 `?` 显示/隐藏」与「提示隐藏后保留 `?` 提示 开关」两节的 `?` 相关行为全部作废，其余（歌单持久化、quit 后不补帧、歌单改版）保留。
+- 代码：`state.rs` 删 `show_hints`；`config.rs::play_state_record` 去掉 `show_hints` 参数与 `showHints` 写入；`app.rs` 删 `showHints` 读取、`"?" => toggle_hints()` 与 `toggle_hints()`；`render.rs` 删 `help_items` 末尾 `? 提示`、恢复 `render_lines` 始终 `render_help(...)`、删 `hint_toggle_line()`；旧 `showHints` 键被忽略。
+- 测试：删 `render::tests::hints_can_be_hidden_but_contextual_help_stays`；`app_behaviour::question_mark_toggles_hints_and_persists` → `question_mark_is_no_longer_a_hints_toggle`（`?` 无消息且不写盘，`showHints` 不再出现在配置里；搜索框内 `?` 仍为普通字符）；`tests/golden/list__200x30.txt`、`lyrics__200x30.txt` 恢复为不含 `? 提示` 的 Node 基线；27 帧 golden 全部通过。
+- 计数：`cargo test` Windows **116/0**（68 lib + 21 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http）；WSL **115/0**（67 lib）；fmt/clippy 通过；`--selftest --ao null` 6.79 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS（含歌单左栏/`[` `]` 循环未受影响，`?` 后底栏仍是完整提示条、无消息、配置无 `showHints`）。

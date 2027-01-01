@@ -9,6 +9,7 @@ pub mod format;
 pub mod library;
 pub mod lyrics;
 pub mod paths;
+pub mod playlists;
 pub mod probe;
 pub mod remote;
 pub mod render;

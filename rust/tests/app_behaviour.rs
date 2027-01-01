@@ -1083,3 +1083,62 @@ fn meta_queue_keeps_pumping_after_first_batch_from_disk_cache() {
         "8 首全部尝试过"
     );
 }
+
+#[test]
+fn question_mark_is_no_longer_a_hints_toggle() {
+    // 2027-01-01 按用户要求移除「? 隐藏提示条」：底栏提示常显，showHints 不再写入配置。
+    let dir = tmp("hints-removed");
+    let cfg_path = dir.join("config.json");
+    let mut app = app_with("hints-removed", vec![song("/m/a.mp3", "")]);
+    app.cfg = ConfigStore::new(cfg_path.clone());
+    app.cfg.set_persist(true);
+    app.cfg.load();
+    app.save_play_state(true);
+    let text = std::fs::read_to_string(&cfg_path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        v.get("showHints").is_none(),
+        "提示条不再有可持久化的显示开关"
+    );
+    // 按 ? 不产生任何消息、状态或写盘
+    send(&mut app, "?");
+    assert!(
+        app.state.message.is_empty(),
+        "? 不再触发隐藏/显示提示的消息"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&cfg_path).unwrap(),
+        text,
+        "? 不写配置"
+    );
+    // 搜索输入框里 ? 仍然只是普通搜索字符
+    let mut app3 = app_with("hints-search", vec![song("/m/a.mp3", "")]);
+    send(&mut app3, "/");
+    send(&mut app3, "?");
+    assert!(app3.state.input_mode);
+    assert_eq!(app3.state.filter, "?");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tick_after_quit_does_not_render_or_touch_state() {
+    // 回归：q 若正好落在 50ms tick 窗口里，主循环曾经在 cleanup()（已发 LEAVE_ALT）之后
+    // 又 tick 一帧，把进度条画到主屏 → 退出后终端里留着一条进度条。
+    let mut app = app_with("quit-tick", vec![song("/m/a.mp3", "")]);
+    app.state.dirty = true;
+    app.quit();
+    assert!(app.exit_code.is_some());
+    assert!(app.cleaned);
+    let dirty_before = app.state.dirty;
+    let frame_before = app.last_frame.clone();
+    app.tick(80, 24);
+    // tick 在 quit 之后直接返回：不渲染（dirty 不被清掉）、不改帧缓存
+    assert_eq!(app.state.dirty, dirty_before);
+    assert_eq!(app.last_frame, frame_before);
+    assert!(!app.state.message.starts_with("正在载入"));
+    // 正常运行中 tick 照样工作（排除「guard 把普通 tick 也挡了」）
+    let mut live = app_with("live-tick", vec![song("/m/a.mp3", "")]);
+    live.state.dirty = true;
+    live.tick(80, 24);
+    assert_eq!(live.last_frame.len(), 24, "未退出的 tick 应正常渲染出整帧");
+}
