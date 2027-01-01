@@ -180,22 +180,23 @@ pub fn progress_bar(pos: f64, dur: f64, w: usize, now_ms: u64) -> String {
     s
 }
 
-/// 进度条那一行：列表视图和歌词视图共用，保证两种视图都能看到进度。
-pub fn progress_line(
-    _state: &State,
-    playback: Option<&PlaybackView>,
-    _opts: &Opts,
-    cols: usize,
-    pos: f64,
-    dur: f64,
-    now_ms: u64,
-) -> String {
-    let cols_i = cols as isize;
+/// 进度行右侧三档文案的素材：时间、状态图标+百分比+倍速、音量。
+struct ProgressTexts {
+    time: String,
+    pct: String,
+    vol: String,
+    icon: &'static str,
+    speed: String,
+    paused: bool,
+}
+
+/// 从播放快照取进度行要显示的文字（图标：▶ 播放 / ‖ 暂停 / ■ 停止；倍速非法时按 1x）。
+fn progress_texts(playback: Option<&PlaybackView>, pos: f64, dur: f64) -> ProgressTexts {
     let st: String = match playback {
         Some(p) => p.state.clone(),
         None => "stopped".to_string(),
     };
-    let icon = if st == "playing" {
+    let icon: &'static str = if st == "playing" {
         "▶"
     } else if st == "paused" {
         "‖"
@@ -207,7 +208,7 @@ pub fn progress_line(
     } else {
         0
     };
-    let time_txt = format!("{} / {}", ui::fmt_time(pos), ui::fmt_time(dur));
+    let time = format!("{} / {}", ui::fmt_time(pos), ui::fmt_time(dur));
     let spd: f64 = match playback {
         Some(p) => {
             let v = p.speed;
@@ -219,26 +220,48 @@ pub fn progress_line(
         }
         None => 1.0,
     };
-    let spd_txt = format!("{}x", if spd > 0.0 { spd } else { 1.0 });
-    let vol_txt = match playback {
+    let speed = format!("{}x", if spd > 0.0 { spd } else { 1.0 });
+    let vol = match playback {
         Some(p) => format!("vol {}", p.volume),
         None => String::new(),
     };
-    // 右侧信息按可用宽度分三档：完整 → 去掉音量 → 只留状态和倍速
-    let pct_txt = format!("{} {:>3}% {}", icon, pct, spd_txt);
-    let fixed: isize = 1 + 1 + ui::width(&time_txt) as isize + 1; // 前导空格 + 条与时间之间的空格 + 时间 + 空格
-    let mut right_txt = if !vol_txt.is_empty() {
-        format!("{}  {}", pct_txt, vol_txt)
+    let pct = format!("{} {:>3}% {}", icon, pct, speed);
+    ProgressTexts {
+        time,
+        pct,
+        vol,
+        icon,
+        speed,
+        paused: st == "paused",
+    }
+}
+
+/// 进度条那一行：列表视图和歌词视图共用，保证两种视图都能看到进度。
+/// 右侧信息按可用宽度分三档：完整 → 去掉音量 → 只留状态和倍速。
+pub fn progress_line(
+    _state: &State,
+    playback: Option<&PlaybackView>,
+    _opts: &Opts,
+    cols: usize,
+    pos: f64,
+    dur: f64,
+    now_ms: u64,
+) -> String {
+    let cols_i = cols as isize;
+    let t = progress_texts(playback, pos, dur);
+    let fixed: isize = 1 + 1 + ui::width(&t.time) as isize + 1; // 前导空格 + 条与时间之间的空格 + 时间 + 空格
+    let mut right_txt = if !t.vol.is_empty() {
+        format!("{}  {}", t.pct, t.vol)
     } else {
-        pct_txt.clone()
+        t.pct.clone()
     };
     let mut bar_w: isize = cols_i - 1 - fixed - ui::width(&right_txt) as isize;
-    if bar_w < 12 && !vol_txt.is_empty() {
-        right_txt = pct_txt.clone();
+    if bar_w < 12 && !t.vol.is_empty() {
+        right_txt = t.pct.clone();
         bar_w = cols_i - 1 - fixed - ui::width(&right_txt) as isize;
     }
     if bar_w < 10 {
-        right_txt = format!("{} {}", icon, spd_txt);
+        right_txt = format!("{} {}", t.icon, t.speed);
         bar_w = cols_i - 1 - fixed - ui::width(&right_txt) as isize;
     }
     let bar_w = bar_w.max(4) as usize;
@@ -247,10 +270,10 @@ pub fn progress_line(
     line.push_str(&progress_bar(pos, dur, bar_w, now_ms));
     line.push(' ');
     line.push_str(&ui::fg(252));
-    line.push_str(&time_txt);
+    line.push_str(&t.time);
     line.push_str(ui::RESET);
     line.push(' ');
-    line.push_str(&ui::fg(if st == "paused" { 214 } else { 114 }));
+    line.push_str(&ui::fg(if t.paused { 214 } else { 114 }));
     line.push_str(&right_txt);
     line.push_str(ui::RESET);
     clip_visible(&line, cols_i)
@@ -466,9 +489,9 @@ fn render_playlist_section(state: &State, cols: isize, budget: usize) -> Vec<Str
 
 /// 均衡器面板：占据正文区，一行一个控件（前置 / 10 段 / 低音 / 高音 / 限幅）。
 /// 终端不高时用 sel 驱动一个小窗口滚动；条形以 0 dB 为中心（│），两侧最多 ±12 dB（● 是当前值）。
-fn render_eq_panel(out: &mut Vec<String>, state: &State, cols: usize, rows: usize) {
-    let cols_i = cols as isize;
-    let on = state.eq.on;
+/// 均衡器面板标题块：空行 + `均衡器  开/关    e / Esc 关闭` + 空行。
+fn eq_panel_head_lines(on: bool) -> Vec<String> {
+    let mut out = Vec::new();
     out.push(String::new());
     // Node: '  ' + bold + '均衡器' + reset + '  ' + (on ? bold + fg(81) + '开' + reset : fg(245) + '关' + reset)
     //         + fg(239) + '    e / Esc 关闭' + reset
@@ -488,16 +511,46 @@ fn render_eq_panel(out: &mut Vec<String>, state: &State, cols: usize, rows: usiz
         ui::RESET
     ));
     out.push(String::new());
+    out
+}
+
+/// 均衡器面板的可见窗口：以选中项为中心、至少 3 项、随高度收缩；返回 (top, show)。
+fn eq_panel_window(n: isize, sel: isize, rows: usize) -> (isize, isize) {
+    let r = if rows == 0 { 24 } else { rows } as isize;
+    let show = 3isize.max(n.min(r - 6));
+    let top = 0isize.max((sel - show / 2).min(n - show));
+    (top, show)
+}
+
+/// 一个频段的滑条：`●` 在当前位置（0 dB 时不画点），`│` 在中线，其余 `─`。
+fn eq_bar(g: i32, bar_w: isize, mid: isize) -> String {
+    let pos = 0isize.max(
+        (bar_w - 1).min(mid + js_round((g as f64 / eq::MAX_GAIN as f64) * mid as f64) as isize),
+    );
+    let mut bar = String::new();
+    for k in 0..bar_w {
+        if k == pos && g != 0 {
+            bar.push('●');
+        } else if k == mid {
+            bar.push('│');
+        } else {
+            bar.push('─');
+        }
+    }
+    bar
+}
+
+fn render_eq_panel(out: &mut Vec<String>, state: &State, cols: usize, rows: usize) {
+    let cols_i = cols as isize;
+    out.extend(eq_panel_head_lines(state.eq.on));
     // 给标签(8) + dB(7) + 缩进留够，剩下的都给条；太窄时条至少 9 列
     let bar_w = (cols_i - 26).clamp(9, 31);
     let mid = bar_w / 2;
     let items = eq::items();
     let n = items.len() as isize;
     let sel = (state.eq_panel.unwrap_or(0) as isize).clamp(0, n - 1);
-    let r = if rows == 0 { 24 } else { rows } as isize;
-    let show = 3isize.max(n.min(r - 6));
     // 以选中项为中心开窗；渲染只读 state，不在这里回写滚动位置
-    let top = 0isize.max((sel - show / 2).min(n - show));
+    let (top, show) = eq_panel_window(n, sel, rows);
     for i in top..(top + show).min(n) {
         let idx = i as usize;
         let it = &items[idx];
@@ -520,19 +573,7 @@ fn render_eq_panel(out: &mut Vec<String>, state: &State, cols: usize, rows: usiz
             continue;
         }
         let g = state.eq.value_of(it);
-        let pos = 0isize.max(
-            (bar_w - 1).min(mid + js_round((g as f64 / eq::MAX_GAIN as f64) * mid as f64) as isize),
-        );
-        let mut bar = String::new();
-        for k in 0..bar_w {
-            if k == pos && g != 0 {
-                bar.push('●');
-            } else if k == mid {
-                bar.push('│');
-            } else {
-                bar.push('─');
-            }
-        }
+        let bar = eq_bar(g, bar_w, mid);
         let db = format!("{}{} dB", if g > 0 { "+" } else { "" }, g);
         let line = format!(
             "{}{}{}{}{}{}{} {}",
@@ -1024,52 +1065,31 @@ fn list_layout(cols: usize) -> ListLayout {
     }
 }
 
-/// 列表视图顶部：正在播放时是「当前曲信息行 + 进度行」两行；没在播放时是一行空态说明
-/// （整个目录没歌 / 被分类或搜索筛掉 / 歌单为空，各自说清楚，别只留一片空白）。
-fn list_header_lines(
-    state: &State,
-    playback: Option<&PlaybackView>,
-    opts: &Opts,
-    cols: usize,
-    now_ms: u64,
-) -> Vec<String> {
-    let cols_i = cols as isize;
-    let playlist_mode = state.playlist_scope.is_some();
-    let mut out: Vec<String> = Vec::new();
-    let Some(s) = state.playing.as_ref() else {
-        let mut empty = "未在播放（↑↓ 选曲，Enter 或空格开始）".to_string();
-        if state.view.is_empty() {
-            empty = if playlist_mode {
-                if !state.filter.is_empty() {
-                    "歌单里没有匹配的歌（按 Esc 清掉搜索）".to_string()
-                } else {
-                    "歌单里没有可播放的歌（[ ] 换歌单，Esc 回曲库）".to_string()
-                }
-            } else if state.songs.is_empty() {
-                "这个目录里没有音频文件".to_string()
-            } else if !state.filter.is_empty() {
-                "没有匹配的歌（按 Esc 清掉搜索）".to_string()
+/// 列表视图没在播放时，头部那一行要说明「为什么空」：
+/// 整个目录没歌 / 被分类或搜索筛掉 / 歌单为空，各自说清楚，别只留一片空白。
+fn list_empty_text(state: &State) -> String {
+    let mut empty = "未在播放（↑↓ 选曲，Enter 或空格开始）".to_string();
+    if state.view.is_empty() {
+        empty = if state.playlist_scope.is_some() {
+            if !state.filter.is_empty() {
+                "歌单里没有匹配的歌（按 Esc 清掉搜索）".to_string()
             } else {
-                format!("「{}」下没有歌", eff_dir_filter(state).unwrap_or("全部"))
-            };
-        }
-        out.push(format!(
-            " {}{}{}",
-            ui::fg(240),
-            ui::trunc(&empty, (cols_i - 2).max(0) as usize),
-            ui::RESET
-        ));
-        return out;
-    };
+                "歌单里没有可播放的歌（[ ] 换歌单，Esc 回曲库）".to_string()
+            }
+        } else if state.songs.is_empty() {
+            "这个目录里没有音频文件".to_string()
+        } else if !state.filter.is_empty() {
+            "没有匹配的歌（按 Esc 清掉搜索）".to_string()
+        } else {
+            format!("「{}」下没有歌", eff_dir_filter(state).unwrap_or("全部"))
+        };
+    }
+    empty
+}
 
-    // 当前播放 + 进度条：列表展开也不遮挡（和歌词视图一样始终能看到）
-    let pos = playback.map(|p| p.pos).unwrap_or(0.0);
-    let dur = s
-        .meta
-        .as_ref()
-        .and_then(|m| truthy_num(m.duration))
-        .or_else(|| playback.and_then(|p| truthy_num(p.dur)))
-        .unwrap_or(0.0);
+/// 列表视图顶部的当前曲信息行：` [目录] 歌名 · 歌手`（各段按可用宽度截断，永不顶出右栏）。
+fn list_playing_line(cols: usize, s: &Song) -> String {
+    let cols_i = cols as isize;
     let rel_max = (cols as f64 * 0.5).floor() as isize;
     let rel_txt = if !s.rel_dir.is_empty() {
         ui::trunc(&s.rel_dir, rel_max.max(1) as usize)
@@ -1113,9 +1133,39 @@ fn list_header_lines(
     line.push_str(&ui::fg(250));
     line.push_str(&tail);
     line.push_str(ui::RESET);
-    out.push(line);
-    out.push(progress_line(state, playback, opts, cols, pos, dur, now_ms));
-    out
+    line
+}
+
+/// 列表视图顶部：正在播放时是「当前曲信息行 + 进度行」两行；没在播放时是一行空态说明。
+/// 当前播放 + 进度条在列表展开时也不遮挡（和歌词视图一样始终能看到）。
+fn list_header_lines(
+    state: &State,
+    playback: Option<&PlaybackView>,
+    opts: &Opts,
+    cols: usize,
+    now_ms: u64,
+) -> Vec<String> {
+    let cols_i = cols as isize;
+    let Some(s) = state.playing.as_ref() else {
+        let empty = list_empty_text(state);
+        return vec![format!(
+            " {}{}{}",
+            ui::fg(240),
+            ui::trunc(&empty, (cols_i - 2).max(0) as usize),
+            ui::RESET
+        )];
+    };
+    let pos = playback.map(|p| p.pos).unwrap_or(0.0);
+    let dur = s
+        .meta
+        .as_ref()
+        .and_then(|m| truthy_num(m.duration))
+        .or_else(|| playback.and_then(|p| truthy_num(p.dur)))
+        .unwrap_or(0.0);
+    vec![
+        list_playing_line(cols, s),
+        progress_line(state, playback, opts, cols, pos, dur, now_ms),
+    ]
 }
 
 /// 左栏：上半部分永远是分类树，下半部分是歌单（有歌单时）；两块同屏显示、共用 `[` `]` 循环选择。

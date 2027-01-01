@@ -1,7 +1,51 @@
 //! 键盘输入分发：搜索框输入 → 全局键（q / r / l / Esc …）→ 导航键 → 动作键（播放、音量、均衡、歌单…）。
 //! 只负责「按键 → App 行为」的映射；行为本身仍在 `app` 模块（play_*、cycle_sidebar、switch_lib…）。
+//! 另含输入拆分 `split_keys`（把一坨终端字节拆成单个按键；经 `app::split_keys` 重导出）。
 
 use super::*;
+
+// ---------------- 按键拆分 ----------------
+/// 对应 Node `splitKeys`：识别已知方向/翻页序列，吞掉未知 CSI，单独 ESC 保留。
+pub fn split_keys(chunk: &str) -> Vec<String> {
+    let chars: Vec<char> = chunk.chars().collect();
+    let seqs: [&str; 8] = [
+        KEY_PGUP, KEY_PGDN, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END,
+    ];
+    let mut keys: Vec<String> = Vec::new();
+    let mut i = 0;
+    let n = chars.len();
+    while i < n {
+        if chars[i] == '\x1b' {
+            let mut matched = false;
+            for sq in seqs.iter() {
+                let sc: Vec<char> = sq.chars().collect();
+                if i + sc.len() <= n && chars[i..i + sc.len()] == sc[..] {
+                    keys.push((*sq).to_string());
+                    i += sc.len();
+                    matched = true;
+                    break;
+                }
+            }
+            if matched {
+                continue;
+            }
+            if i + 1 < n && chars[i + 1] == '[' {
+                let mut j = i + 2;
+                while j < n && (chars[j].is_ascii_digit() || chars[j] == ';' || chars[j] == '?') {
+                    j += 1;
+                }
+                i = if j < n { j + 1 } else { j };
+                continue;
+            }
+            keys.push("\x1b".to_string());
+            i += 1;
+            continue;
+        }
+        keys.push(chars[i].to_string());
+        i += 1;
+    }
+    keys
+}
 
 impl App {
     pub fn handle_search_key(&mut self, buf: &str) {

@@ -1,6 +1,6 @@
 //! 应用运行时状态机 `App`：这里只放 `App` 字段、构造、通用小工具与持久化；
-//! 具体职责拆在子模块——`catalog`（左栏循环/曲库/远程/元数据/歌词）、`playlist_scope`（只读 .m3u8 歌单作用域）、
-//! `playback`（载入/切歌/模式/seek/倍速）、`keys`（按键分发）、`eq_panel`（均衡器面板）、`tui`（主循环/渲染输出/退出）。
+//! 具体职责拆在子模块——`collection`（左栏循环/曲库/远程库）、`metadata`（元数据队列/歌词）、`playlist_scope`（只读 .m3u8 歌单作用域）、
+//! `playback`（载入/切歌/模式/seek/倍速）、`keys`（按键分发 + split_keys）、`eq_panel`（均衡器面板）、`tui`（主循环/渲染输出/退出）。
 //! 命令行解析、配置合并与启动入口在 cli.rs；界面渲染在 render.rs（只读 state + PlaybackView 快照）；自检在 selftest.rs。
 
 use std::collections::{HashMap, VecDeque};
@@ -28,12 +28,15 @@ use crate::state::{Lrc, Opts, PlaybackView, State};
 use crate::toolsearch;
 use crate::ui as U;
 
-mod catalog; // 歌单/曲库/远程库/元数据/歌词，见 app/catalog.rs
+mod collection; // 曲库/侧栏：左栏循环、重扫、分类过滤、本地/远程切库，见 app/collection.rs
 mod eq_panel; // 均衡器面板的状态推进与按键（e 打开 / ↑↓ 选项 / ←→ ±1dB / 空格 开关），见 app/eq_panel.rs
 mod keys; // 键盘输入分发（搜索/全局/导航/动作键），见 app/keys.rs
+mod metadata; // 元数据队列（ffprobe + 磁盘缓存）与歌词索引/加载，见 app/metadata.rs
 mod playback; // 播放控制/切歌/播放模式/seek/倍速，见 app/playback.rs
 mod playlist_scope; // 歌单作用域（外部只读 .m3u8）：重读/解析/进入/退出/恢复，见 app/playlist_scope.rs
 mod tui; // 主循环 tick / 渲染输出 / 进度查询 / 终端清理退出 / start_tui，见 app/tui.rs
+
+pub use keys::split_keys; // 供测试/外部经 tp::app::split_keys 使用（实现见 app/keys.rs）
 
 pub const KEY_UP: &str = "\x1b[A";
 pub const KEY_DOWN: &str = "\x1b[B";
@@ -53,49 +56,6 @@ pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 fn now_ms() -> u64 {
     config::now_ms()
-}
-
-// ---------------- 按键拆分 ----------------
-/// 对应 Node `splitKeys`：识别已知方向/翻页序列，吞掉未知 CSI，单独 ESC 保留。
-pub fn split_keys(chunk: &str) -> Vec<String> {
-    let chars: Vec<char> = chunk.chars().collect();
-    let seqs: [&str; 8] = [
-        KEY_PGUP, KEY_PGDN, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END,
-    ];
-    let mut keys: Vec<String> = Vec::new();
-    let mut i = 0;
-    let n = chars.len();
-    while i < n {
-        if chars[i] == '\x1b' {
-            let mut matched = false;
-            for sq in seqs.iter() {
-                let sc: Vec<char> = sq.chars().collect();
-                if i + sc.len() <= n && chars[i..i + sc.len()] == sc[..] {
-                    keys.push((*sq).to_string());
-                    i += sc.len();
-                    matched = true;
-                    break;
-                }
-            }
-            if matched {
-                continue;
-            }
-            if i + 1 < n && chars[i + 1] == '[' {
-                let mut j = i + 2;
-                while j < n && (chars[j].is_ascii_digit() || chars[j] == ';' || chars[j] == '?') {
-                    j += 1;
-                }
-                i = if j < n { j + 1 } else { j };
-                continue;
-            }
-            keys.push("\x1b".to_string());
-            i += 1;
-            continue;
-        }
-        keys.push(chars[i].to_string());
-        i += 1;
-    }
-    keys
 }
 
 // ---------------- App ----------------

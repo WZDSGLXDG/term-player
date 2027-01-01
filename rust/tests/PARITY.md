@@ -161,3 +161,10 @@ Rust 侧自动测试共 **102 项**（`cargo test`，Windows，2026-12-23 清理
 - `render.rs`：`build_display_rows` 拆出 `group_view`（分桶/排序/相对组名，约 68 行）、`parent_group`、`group_prefix`；本函数只构造展示行（约 64 行）。
 - `app/`：从 `catalog.rs` 拆出 `playlist_scope.rs`（116 行，只读 `.m3u8` 歌单作用域：refresh/reload/activate/exit/restore）；`catalog.rs` 约 512 行；`app/` 共 7 个文件。
 - 计数不变：Windows **117/0**、WSL **116/0**；fmt/clippy 通过；`--selftest --ao null` 6.78 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS；release `tp.exe` 5,315,072 B（sha256 `E84C7AD8…48B3`）。
+
+
+## 2027-01-01 第五轮重构（小步）：`split_keys` 归位、`collection.rs`/`metadata.rs`、`render` 三个中函数拆分
+
+- `app/`：`split_keys` → `keys.rs`（`pub use keys::split_keys` 保持路径）；`catalog.rs` → `collection.rs`（约 350 行：左栏循环/重扫/分类过滤/本地·远程切库）+ `metadata.rs`（约 168 行：元数据队列/歌词）；`mod.rs` 229 行；共 8 个文件（mod/collection/metadata/playlist_scope/playback/tui/keys/eq_panel）。
+- `render.rs`：`progress_line` → `progress_texts`；`render_eq_panel` → `eq_panel_head_lines`/`eq_panel_window`/`eq_bar`；`list_header_lines` → `list_empty_text`/`list_playing_line`；输出不变（27 帧 golden 通过）。
+- 计数不变：Windows **117/0**、WSL **116/0**；fmt/clippy 通过；`--selftest --ao null` 6.78 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS；release `tp.exe` 5,316,096 B（sha256 `4CC5A4BD…A448`）。
