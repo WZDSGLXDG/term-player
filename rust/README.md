@@ -45,7 +45,7 @@ powershell -ExecutionPolicy Bypass -File rust\scripts\pack-android.ps1 [-Build] 
 git add -A; git commit -m "fix: ..."; git push origin main
 
 # 发布新版（tag 必填；资产名固定，tag 建议 v<日期>）
-pwsh -File rust\scripts\release.ps1 -Tag v2026.12.23
+pwsh -File rust\scripts\release.ps1 -Tag v2027.01.01
 pwsh -File rust\scripts\release.ps1 -Tag v2026.12.24 -Notes "修复了 xxx"      # 或 -NotesFile notes.md
 ```
 
@@ -54,6 +54,7 @@ pwsh -File rust\scripts\release.ps1 -Tag v2026.12.24 -Notes "修复了 xxx"     
 - 选项：`-Draft` 草稿；`-SkipBuild` 不重新编译；`-NoAndroid` 只发 Windows；`-Title` 自定义标题；`-Repo` 换仓库。直连 GitHub 失败时会自动改用本机代理 `127.0.0.1:7897` 重试（仅本机方便，不是必须）。
 - 发布后同步更新 `README.md` / `PLAN.md` / 交接里的 hash、测试数（与普通提交一样）。
 - 发布记录：`v2026.12.23` = 首个 Rust 单版本（Windows zip 10,307,169 B，sha256 `cc1dbb61…8b43cc`；另含 Android zip 与 `SHA256SUMS.txt`）。
+- 发布记录：`v2027.01.01`（Latest，tag target `654370c`）= 只读 `.m3u8` 歌单 + 左栏同屏 + `[` `]` 循环、撤销 `?` 隐藏提示、退出残留修复、五轮内部重构；Windows `term-player-rs-win-x64.zip` 10,342,797 B sha256 `A1817A7F…36AA3`（6 文件，含三张截图）；Android `term-player-android-arm64.zip` 2,852,560 B sha256 `BE34D9FD…6DB09A`（重新交叉构建，`tp` 6,249,152 B）；`SHA256SUMS.txt`；已用 `releases/latest/download/...` 实测下载 sha 与本地一致。
 
 ## 源码结构
 
