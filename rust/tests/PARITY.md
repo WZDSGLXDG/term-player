@@ -140,3 +140,10 @@ Rust 侧自动测试共 **102 项**（`cargo test`，Windows，2026-12-23 清理
 - `PlaybackView`（`state.rs`，`{ state, speed, volume, pos, dur }`）：`App::playback_view()` 每帧从后端读一次；`render_lines/render_list/render_now_playing/progress_line` 改收 `Option<&PlaybackView>`；`render.rs` 不再依赖 `MpvBackend`；`selftest.rs`、`golden_frames.rs`、render 单测改为传快照（golden 值：playing/1.0/80.0/12.3/200.0，27 帧逐行不变）。
 - 新增 `app_behaviour::playback_view_is_a_pure_snapshot_of_backend`（`None` 无后端；五字段；值拷贝解耦后续后端变化；Default = stopped/1x）。
 - 计数：`cargo test` Windows **117/0**（68 lib + 22 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http）；WSL **116/0**（67 lib）；fmt/clippy 通过；`--selftest --ao null` 6.79 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS。
+
+
+## 2027-01-01 第二轮重构：`render_list` 拆分、`state.songs` 单写入口、`app` 目录模块
+
+- `render.rs`：`render_list`（518 行）拆为 `list_layout` / `list_header_lines` / `build_list_sidebar` / `build_display_rows` / `build_list_rows` / `list_heading` / `list_lyric_rows`，`render_list` 约 111 行只做编排；输出不变（27 帧 golden + 全部渲染断言通过）。
+- `app`：`sync_lib_songs()` 成为 `state.songs` 唯一写入口（exit_playlist_scope / rescan / switch_lib / poll_remote 四处改调它）；`app.rs` → `app/{mod,catalog,playback,keys}.rs`（647 / 622 / 438 / 239 行）；跨子模块辅助 `sync_lib_songs`、`reload_scope_songs`、`on_lyrics_fetched`、`poll_events` 为 `pub(super)`。
+- 计数不变：Windows **117/0**、WSL **116/0**；fmt/clippy 通过；`--selftest --ao null` 6.78 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS。release `tp.exe` 5,312,512 B（sha256 `DCAB9EFC…1C1F`）。

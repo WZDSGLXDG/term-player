@@ -930,76 +930,61 @@ enum Disp {
     Song { idx: usize, depth: usize, no: usize },
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_list(
-    out: &mut Vec<String>,
+/// 版式参数：分类树 | 歌曲 | 歌词 三列，宽度不够先丢歌词（两列），再不够退回单列（树在上、列表在下）。
+struct ListLayout {
+    cols_i: isize,
+    tree_w: isize,
+    tree_w2: isize,
+    mid_w: isize,
+    lyric_w: isize,
+    three_col: bool,
+    two_col: bool,
+    stacked: bool,
+    tree_cols: isize,
+}
+
+fn list_layout(cols: usize) -> ListLayout {
+    let cols_i = cols as isize;
+    let tree_w = 26isize.min(16isize.max(js_round(cols as f64 * 0.18) as isize));
+    let mid_w = 50isize.min(30isize.max(js_round(cols as f64 * 0.34) as isize));
+    let lyric_w = cols_i - tree_w - mid_w - 6; // 两条 ' │ ' 各 3 列
+    let three_col = cols >= 76 && lyric_w >= 24;
+    let tree_w2 = 30isize.min(18isize.max(js_round(cols as f64 * 0.3) as isize));
+    let two_col = !three_col && cols >= 56;
+    let stacked = !three_col && !two_col;
+    let tree_cols = if three_col {
+        tree_w
+    } else if two_col {
+        tree_w2
+    } else {
+        cols_i - 2
+    };
+    ListLayout {
+        cols_i,
+        tree_w,
+        tree_w2,
+        mid_w,
+        lyric_w,
+        three_col,
+        two_col,
+        stacked,
+        tree_cols,
+    }
+}
+
+/// 列表视图顶部：正在播放时是「当前曲信息行 + 进度行」两行；没在播放时是一行空态说明
+/// （整个目录没歌 / 被分类或搜索筛掉 / 歌单为空，各自说清楚，别只留一片空白）。
+fn list_header_lines(
     state: &State,
     playback: Option<&PlaybackView>,
     opts: &Opts,
     cols: usize,
-    rows: usize,
     now_ms: u64,
-) {
+) -> Vec<String> {
     let cols_i = cols as isize;
-    let list_bottom = rows as isize - 1;
-    let s = state.playing.as_ref();
-    let pos = playback.map(|p| p.pos).unwrap_or(0.0);
-    let dur = s
-        .and_then(|s| s.meta.as_ref())
-        .and_then(|m| truthy_num(m.duration))
-        .or_else(|| playback.and_then(|p| truthy_num(p.dur)))
-        .unwrap_or(0.0);
     let playlist_mode = state.playlist_scope.is_some();
-
-    // 当前播放 + 进度条：列表展开也不遮挡（和歌词视图一样始终能看到）
-    if let Some(s) = s {
-        let rel_max = (cols as f64 * 0.5).floor() as isize;
-        let rel_txt = if !s.rel_dir.is_empty() {
-            ui::trunc(&s.rel_dir, rel_max.max(1) as usize)
-        } else {
-            String::new()
-        };
-        let dir_tag_w: isize = if !rel_txt.is_empty() {
-            ui::width(&rel_txt) as isize + 3 // 纯文本宽度，别把颜色转义算进去
-        } else {
-            0
-        };
-        // 歌手名可能很长（"双笙 (陈元汐)&樊棋&易言&南久" 有 24 列），不截断会把整行顶出窄屏。
-        // 给它最多 45% 的剩余宽度，剩下的留给歌名。
-        let room = (cols_i - 2 - dir_tag_w).max(4);
-        let artist_max = ((room as f64) * 0.45).floor() as isize;
-        let artist = song_artist(s);
-        let artist_txt = if !artist.is_empty() && artist_max > 3 {
-            ui::trunc(&artist, artist_max as usize)
-        } else {
-            String::new()
-        };
-        let tail = if !artist_txt.is_empty() {
-            format!(" · {}", artist_txt)
-        } else {
-            String::new()
-        };
-        let budget = (cols_i - 2 - dir_tag_w - ui::width(&tail) as isize).max(1) as usize;
-        let mut line = String::from(" ");
-        if !rel_txt.is_empty() {
-            line.push_str(&ui::fg(238));
-            line.push('[');
-            line.push_str(&rel_txt);
-            line.push(']');
-            line.push_str(ui::RESET);
-            line.push(' ');
-        }
-        line.push_str(ui::BOLD);
-        line.push_str(&ui::fg(81));
-        line.push_str(&ui::trunc(&song_label(s), budget));
-        line.push_str(ui::RESET);
-        line.push_str(&ui::fg(250));
-        line.push_str(&tail);
-        line.push_str(ui::RESET);
-        out.push(line);
-        out.push(progress_line(state, playback, opts, cols, pos, dur, now_ms));
-    } else {
-        // 空列表要说清为什么空：整个目录没歌，还是被分类/搜索筛掉了——否则只是一片空白
+    let mut out: Vec<String> = Vec::new();
+    let Some(s) = state.playing.as_ref() else {
         let mut empty = "未在播放（↑↓ 选曲，Enter 或空格开始）".to_string();
         if state.view.is_empty() {
             empty = if playlist_mode {
@@ -1022,76 +1007,112 @@ fn render_list(
             ui::trunc(&empty, (cols_i - 2).max(0) as usize),
             ui::RESET
         ));
-    }
-
-    // ---- 版式：分类树 | 歌曲 | 歌词 ----
-    // 宽度不够就先丢歌词（两列：树 | 歌曲），再不够就退回单列（树在上、列表在下）。
-    let tree_w = 26isize.min(16isize.max(js_round(cols as f64 * 0.18) as isize));
-    let mid_w = 50isize.min(30isize.max(js_round(cols as f64 * 0.34) as isize));
-    let lyric_w = cols_i - tree_w - mid_w - 6; // 两条 ' │ ' 各 3 列
-    let three_col = cols >= 76 && lyric_w >= 24;
-
-    let tree_w2 = 30isize.min(18isize.max(js_round(cols as f64 * 0.3) as isize));
-    let two_col = !three_col && cols >= 56;
-    let mut stacked = !three_col && !two_col;
-
-    // 左栏（树 | 歌曲 | 歌词 的第一列）：上半部分永远是分类树，下半部分是歌单（有歌单时）。
-    // 两块同屏显示、共用 `[` `]` 循环选择；没有 b/a 面板之类的管理界面。
-    let tree_cols = if three_col {
-        tree_w
-    } else if two_col {
-        tree_w2
-    } else {
-        cols_i - 2
+        return out;
     };
+
+    // 当前播放 + 进度条：列表展开也不遮挡（和歌词视图一样始终能看到）
+    let pos = playback.map(|p| p.pos).unwrap_or(0.0);
+    let dur = s
+        .meta
+        .as_ref()
+        .and_then(|m| truthy_num(m.duration))
+        .or_else(|| playback.and_then(|p| truthy_num(p.dur)))
+        .unwrap_or(0.0);
+    let rel_max = (cols as f64 * 0.5).floor() as isize;
+    let rel_txt = if !s.rel_dir.is_empty() {
+        ui::trunc(&s.rel_dir, rel_max.max(1) as usize)
+    } else {
+        String::new()
+    };
+    let dir_tag_w: isize = if !rel_txt.is_empty() {
+        ui::width(&rel_txt) as isize + 3 // 纯文本宽度，别把颜色转义算进去
+    } else {
+        0
+    };
+    // 歌手名可能很长（"双笙 (陈元汐)&樊棋&易言&南久" 有 24 列），不截断会把整行顶出窄屏。
+    // 给它最多 45% 的剩余宽度，剩下的留给歌名。
+    let room = (cols_i - 2 - dir_tag_w).max(4);
+    let artist_max = ((room as f64) * 0.45).floor() as isize;
+    let artist = song_artist(s);
+    let artist_txt = if !artist.is_empty() && artist_max > 3 {
+        ui::trunc(&artist, artist_max as usize)
+    } else {
+        String::new()
+    };
+    let tail = if !artist_txt.is_empty() {
+        format!(" · {}", artist_txt)
+    } else {
+        String::new()
+    };
+    let budget = (cols_i - 2 - dir_tag_w - ui::width(&tail) as isize).max(1) as usize;
+    let mut line = String::from(" ");
+    if !rel_txt.is_empty() {
+        line.push_str(&ui::fg(238));
+        line.push('[');
+        line.push_str(&rel_txt);
+        line.push(']');
+        line.push_str(ui::RESET);
+        line.push(' ');
+    }
+    line.push_str(ui::BOLD);
+    line.push_str(&ui::fg(81));
+    line.push_str(&ui::trunc(&song_label(s), budget));
+    line.push_str(ui::RESET);
+    line.push_str(&ui::fg(250));
+    line.push_str(&tail);
+    line.push_str(ui::RESET);
+    out.push(line);
+    out.push(progress_line(state, playback, opts, cols, pos, dur, now_ms));
+    out
+}
+
+/// 左栏：上半部分永远是分类树，下半部分是歌单（有歌单时）；两块同屏显示、共用 `[` `]` 循环选择。
+/// 分类太多放不下时退回单行导航条（直接写进 `out`）并把 `stacked` 置真；歌单区仍尽量保留。
+fn build_list_sidebar(
+    state: &State,
+    layout: &ListLayout,
+    cols: usize,
+    rows: usize,
+    out: &mut Vec<String>,
+) -> (Vec<String>, bool) {
+    let mut stacked = layout.stacked;
     // 这一列最多能占的行数（和歌曲列表共用高度）：rows - 1(标题) - 1(当前曲/进度) - 1(列表头) - 1(提示条)
     let sidebar_avail = (rows as isize - 5).max(3) as usize;
     let tree_items = dir_tree_items(state);
-    let mut tree_lines: Vec<String> = match render_dir_tree(state, &tree_items, tree_cols, rows) {
-        Some(mut v) => {
-            if !state.playlists.is_empty() && v.len() < sidebar_avail {
-                let sec = render_playlist_section(state, tree_cols, sidebar_avail - v.len());
-                v.extend(sec);
+    let mut tree_lines: Vec<String> =
+        match render_dir_tree(state, &tree_items, layout.tree_cols, rows) {
+            Some(mut v) => {
+                if !state.playlists.is_empty() && v.len() < sidebar_avail {
+                    let sec =
+                        render_playlist_section(state, layout.tree_cols, sidebar_avail - v.len());
+                    v.extend(sec);
+                }
+                v
             }
-            v
-        }
-        None => {
-            // 分类太多放不下：退回单行导航条；歌单区仍尽量显示（最多占一半高度）
-            out.push(render_dir_bar(state, cols));
-            stacked = true;
-            let room = ((rows as isize - 12).clamp(2, 10)) as usize;
-            render_playlist_section(state, tree_cols, room)
-        }
-    };
+            None => {
+                out.push(render_dir_bar(state, cols));
+                stacked = true;
+                let room = ((rows as isize - 12).clamp(2, 10)) as usize;
+                render_playlist_section(state, layout.tree_cols, room)
+            }
+        };
     if tree_lines.len() > sidebar_avail && !stacked {
         tree_lines.truncate(sidebar_avail);
     }
-    let song_col_w = if stacked {
-        cols_i - 2
-    } else if three_col {
-        mid_w
-    } else {
-        cols_i - tree_w2 - 3
-    };
-    let height = 1isize.max(
-        list_bottom
-            - (out.len() as isize
-                + if stacked {
-                    tree_lines.len() as isize
-                } else {
-                    0
-                }
-                + 1),
-    ) as usize;
+    (tree_lines, stacked)
+}
 
-    // ---- 中栏：列表（按文件夹分组）----
-    // 树只负责选分类，歌一多还是「中V」「日V」混在一片，所以列表也按 relDir 分组：
-    // 组头一行文件夹名，歌缩进挂在下面，组头之间照旧用 ├─/└─ 连。
-    // 只有一组时不画组头（比如已经选中「眠」），否则白吃一行。
-    const HEAD: isize = 8; // ' ' mark ' ' 序号(3) '  '
-    const DUR_W: isize = 7; // '03:18' / '--:--' / '1:02:33'
-    let dur_start = song_col_w - 1 - DUR_W; // 时长起点（固定，右边留 1 列避免贴边）
+/// 展示行与滚动要用的派生数据：`disp` 是「组头 + 歌」的展示顺序，`song_row[歌下标]` 是它在展示行里的行号。
+struct DisplayRows {
+    disp: Vec<Disp>,
+    song_row: Vec<Option<usize>>,
+    song_indent: isize,
+}
 
+/// 中栏分组：按 `relDir` 分桶，桶的顺序跟分类树（`state.dirs`）一致；歌单作用域不分组（保持 m3u8 顺序）。
+/// 组名相对当前分类（选中「中V」时，它自己的歌显示成「(本目录)」，子文件夹只写「眠」）。
+fn build_display_rows(state: &State, song_col_w: isize) -> DisplayRows {
+    let playlist_mode = state.playlist_scope.is_some();
     let mut by_dir: Vec<(String, Vec<usize>)> = Vec::new();
     for (i, it) in state.view.iter().enumerate() {
         let k = it.rel_dir.clone();
@@ -1121,7 +1142,6 @@ fn render_list(
         }
     }
 
-    // 组名相对当前分类：选中「中V」时，它自己的歌显示成「(本目录)」，子文件夹只写「眠」
     let eff = eff_dir_filter(state);
     let rel_key = |k: &str| -> String {
         match eff {
@@ -1183,8 +1203,6 @@ fn render_list(
     };
 
     let song_indent: isize = if groups.len() > 1 { 2 } else { 0 }; // 歌比组头多缩两格，层级一眼可见；只有一组就别缩了
-    let name_area = (dur_start - HEAD - 1 - song_indent).max(6);
-
     let mut disp: Vec<Disp> = Vec::new(); // 展示行：组头 + 歌
     let mut song_row: Vec<Option<usize>> = vec![None; state.view.len()]; // 歌下标 → 展示行号（滚动要按它对齐）
     let mut song_no = 0usize; // 歌在整张列表里的序号：按展示顺序 1..N，滚动/重排都不变
@@ -1231,8 +1249,28 @@ fn render_list(
             });
         }
     }
+    DisplayRows {
+        disp,
+        song_row,
+        song_indent,
+    }
+}
 
-    // 滚动：按「选中那首在展示行里的位置」定窗口，组头也跟着滚，不会把选中的歌挡住
+/// 滚动 + 中栏列表行：每行只有「标记 序号 名称」，正在播放那行额外带「歌手」，时长钉在最右 DUR_W 列右对齐。
+/// 滚动按「选中那首在展示行里的位置」定窗口，组头也跟着滚，不会把选中的歌挡住。
+fn build_list_rows(
+    state: &State,
+    disp: &[Disp],
+    song_row: &[Option<usize>],
+    height: usize,
+    song_col_w: isize,
+    song_indent: isize,
+) -> Vec<String> {
+    const HEAD: isize = 8; // ' ' mark ' ' 序号(3) '  '
+    const DUR_W: isize = 7; // '03:18' / '--:--' / '1:02:33'
+    let dur_start = song_col_w - 1 - DUR_W; // 时长起点（固定，右边留 1 列避免贴边）
+    let name_area = (dur_start - HEAD - 1 - song_indent).max(6);
+
     let sel_row = song_row.get(state.sel).and_then(|x| *x).unwrap_or(0) as isize;
     let mut top = 0isize.max(sel_row - height as isize / 2);
     if top + height as isize > disp.len() as isize {
@@ -1240,9 +1278,6 @@ fn render_list(
     }
     let top = top as usize;
 
-    // ---- 中栏：列表行 ----
-    // 每行只有「标记 序号 名称」；正在播放那行额外带「歌手」。
-    // 时长钉在最右 DUR_W 列右对齐 —— 起点只取决于 songColW，不随名称/歌手长度浮动，所以时间永远在同一条竖线上。
     let mut list_rows: Vec<String> = Vec::with_capacity(height);
     for i in 0..height {
         let d = match disp.get(top + i) {
@@ -1324,7 +1359,12 @@ fn render_list(
         }
         list_rows.push(row);
     }
+    list_rows
+}
 
+/// 列表头：` 分类/歌单 · N 首（搜索：xxx）`。
+fn list_heading(state: &State, cols: usize) -> String {
+    let eff = eff_dir_filter(state);
     let scope = if let Some(ps) = &state.playlist_scope {
         format!("歌单 · {}", ps)
     } else {
@@ -1341,48 +1381,12 @@ fn render_list(
             String::new()
         }
     );
-    let head_line = format!("{}{}{}", ui::fg(244), ui::trunc(&head_txt, cols), ui::RESET);
+    format!("{}{}{}", ui::fg(244), ui::trunc(&head_txt, cols), ui::RESET)
+}
 
-    // 单列：树在上、表头、列表在下
-    if stacked {
-        for t in &tree_lines {
-            out.push(t.clone());
-        }
-        // 同样要截断：搜索词长一点这行就整条溢出
-        out.push(head_line);
-        for r in &list_rows {
-            out.push(r.clone());
-        }
-        while (out.len() as isize) < list_bottom {
-            out.push(String::new());
-        }
-        return;
-    }
-
-    out.push(head_line);
-    let sep = format!("{} │ {}", ui::fg(237), ui::RESET);
-    let ps = s;
-
-    // 两列：树 | 歌曲（终端不够宽放歌词时，歌词去 `l` 视图看）
-    if two_col {
-        for i in 0..height {
-            let t = match tree_lines.get(i) {
-                Some(t) if !t.is_empty() => pad_visible(t, tree_w2),
-                _ => spaces(tree_w2),
-            };
-            let song_cell = match list_rows.get(i) {
-                Some(r) if !r.is_empty() => pad_visible(r, song_col_w),
-                _ => spaces(song_col_w),
-            };
-            out.push(format!("{}{}{}", t, sep, song_cell));
-        }
-        while (out.len() as isize) < list_bottom {
-            out.push(String::new());
-        }
-        return;
-    }
-
-    // 三列：右栏歌词以当前行为中心滚动，跟中间那列同高
+/// 三列视图右栏：歌词以当前行为中心滚动，跟中栏同高；没歌词时给一行居中的状态说明。
+fn list_lyric_rows(state: &State, height: usize, lyric_w: isize, pos: f64) -> Vec<String> {
+    let ps = state.playing.as_ref();
     let mut lyric_rows: Vec<String> = Vec::new();
     let lrc_lines: Option<&Vec<crate::lyrics::LrcLine>> = state
         .lrc
@@ -1429,11 +1433,101 @@ fn render_list(
             ui::RESET
         ));
     }
+    lyric_rows
+}
 
+#[allow(clippy::too_many_arguments)]
+fn render_list(
+    out: &mut Vec<String>,
+    state: &State,
+    playback: Option<&PlaybackView>,
+    opts: &Opts,
+    cols: usize,
+    rows: usize,
+    now_ms: u64,
+) {
+    let list_bottom = rows as isize - 1;
+    // 顶部：当前播放两行（或空态说明）
+    out.extend(list_header_lines(state, playback, opts, cols, now_ms));
+
+    let layout = list_layout(cols);
+    let cols_i = layout.cols_i;
+    let (tree_lines, stacked) = build_list_sidebar(state, &layout, cols, rows, out);
+    let song_col_w = if stacked {
+        cols_i - 2
+    } else if layout.three_col {
+        layout.mid_w
+    } else {
+        cols_i - layout.tree_w2 - 3
+    };
+    let height = 1isize.max(
+        list_bottom
+            - (out.len() as isize
+                + if stacked {
+                    tree_lines.len() as isize
+                } else {
+                    0
+                }
+                + 1),
+    ) as usize;
+
+    // 中栏：列表（按文件夹分组）
+    let rows_data = build_display_rows(state, song_col_w);
+    let list_rows = build_list_rows(
+        state,
+        &rows_data.disp,
+        &rows_data.song_row,
+        height,
+        song_col_w,
+        rows_data.song_indent,
+    );
+    let head_line = list_heading(state, cols);
+
+    // 单列：树在上、表头、列表在下
+    if stacked {
+        for t in &tree_lines {
+            out.push(t.clone());
+        }
+        // 同样要截断：搜索词长一点这行就整条溢出
+        out.push(head_line);
+        for r in &list_rows {
+            out.push(r.clone());
+        }
+        while (out.len() as isize) < list_bottom {
+            out.push(String::new());
+        }
+        return;
+    }
+
+    out.push(head_line);
+    let sep = format!("{} │ {}", ui::fg(237), ui::RESET);
+
+    // 两列：树 | 歌曲（终端不够宽放歌词时，歌词去 `l` 视图看）
+    if layout.two_col {
+        for i in 0..height {
+            let t = match tree_lines.get(i) {
+                Some(t) if !t.is_empty() => pad_visible(t, layout.tree_w2),
+                _ => spaces(layout.tree_w2),
+            };
+            let song_cell = match list_rows.get(i) {
+                Some(r) if !r.is_empty() => pad_visible(r, song_col_w),
+                _ => spaces(song_col_w),
+            };
+            out.push(format!("{}{}{}", t, sep, song_cell));
+        }
+        while (out.len() as isize) < list_bottom {
+            out.push(String::new());
+        }
+        return;
+    }
+
+    // 三列：右栏歌词以当前行为中心滚动，跟中间那列同高
+    let pos = playback.map(|p| p.pos).unwrap_or(0.0);
+    let lyric_rows = list_lyric_rows(state, height, layout.lyric_w, pos);
     for i in 0..height {
         let t = match tree_lines.get(i) {
-            Some(t) if !t.is_empty() => pad_visible(t, tree_w),
-            _ => spaces(tree_w),
+            Some(t) if !t.is_empty() => pad_visible(t, layout.tree_w),
+            _ => spaces(layout.tree_w),
         };
         let song_cell = match list_rows.get(i) {
             Some(r) if !r.is_empty() => pad_visible(r, song_col_w),
@@ -1441,7 +1535,7 @@ fn render_list(
         };
         let lyr = match lyric_rows.get(i) {
             Some(l) if !l.is_empty() => l.clone(),
-            _ => spaces(lyric_w),
+            _ => spaces(layout.lyric_w),
         };
         out.push(format!("{}{}{}{}{}", t, sep, song_cell, sep, lyr));
     }
