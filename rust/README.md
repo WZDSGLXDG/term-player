@@ -61,9 +61,9 @@ pwsh -File rust\scripts\release.ps1 -Tag v2026.12.24 -Notes "修复了 xxx"     
 |---|---|
 | `src/main.rs` | 入口；panic 时恢复终端（raw mode / 备用屏 / 光标） |
 | `src/cli.rs` | 命令行入口与启动：`parse_args`、`merge_config_into_opts`、`--show-config`/`--set-dir`/`--set-remote`/`--forget`/`--help` 等一次性选项、`run_main` |
-| `src/app/` | 运行时状态机（按职责拆 6 个子模块）：`mod.rs`（App 字段/`new`/通用/持久化，约 270 行）、`catalog.rs`（歌单作用域、本地重扫与分类过滤、本地/远程切库、元数据队列、歌词加载）、`playback.rs`（载入与超时重试、并发守卫、切歌、播放模式、seek/倍速）、`keys.rs`（搜索/全局/导航/动作键分发）、`eq_panel.rs`（均衡器面板交互）、`tui.rs`（`tick`/`render_frame`/渲染查询/`cleanup`/`quit`/`start_tui`） |
+| `src/app/` | 运行时状态机（按职责拆 7 个子模块）：`mod.rs`（App 字段/`new`/通用/持久化，约 270 行）、`catalog.rs`（左栏 `[` `]` 循环、本地重扫与分类过滤、本地/远程切库、元数据队列、歌词加载，约 510 行）、`playlist_scope.rs`（只读 `.m3u8` 歌单作用域：重读/解析/进入/退出/恢复，约 116 行）、`playback.rs`（载入与超时重试、并发守卫、切歌、播放模式、seek/倍速）、`keys.rs`（搜索/全局/导航/动作键分发）、`eq_panel.rs`（均衡器面板交互）、`tui.rs`（`tick`/`render_frame`/渲染查询/`cleanup`/`quit`/`start_tui`） |
 | `src/backend.rs` | mpv 后端：Windows 命名管道 / Unix socket JSON IPC、加载与超时重试、加减速/音量/EQ、`job` 模块（Windows Job Object 绑定 mpv 生命周期） |
-| `src/render.rs` | 一帧构造与差分重绘：进度条、歌词区、列表区（三列/两列/单列）、分类树、均衡器面板、底部提示条；只读 `State` / `Opts` / `PlaybackView`（不依赖后端类型）。列表视图拆成 `list_layout` / `list_header_lines` / `build_list_sidebar` / `build_display_rows` / `build_list_rows` / `list_heading` / `list_lyric_rows`，`render_list` 只做编排；歌词视图拆成 `push_no_song_empty` / `now_playing_head_lines` / `lyrics_area_height` / `lyric_view_lines` / `lyrics_placeholder_lines`，`render_now_playing` 只做编排 |
+| `src/render.rs` | 一帧构造与差分重绘：进度条、歌词区、列表区（三列/两列/单列）、分类树、均衡器面板、底部提示条；只读 `State` / `Opts` / `PlaybackView`（不依赖后端类型）。列表视图拆成 `list_layout` / `list_header_lines` / `build_list_sidebar` / `build_display_rows` / `build_list_rows` / `list_heading` / `list_lyric_rows`，`render_list` 只做编排；歌词视图拆成 `push_no_song_empty` / `now_playing_head_lines` / `lyrics_area_height` / `lyric_view_lines` / `lyrics_placeholder_lines`，`render_now_playing` 只做编排；列表分组拆成 `group_view`（按 relDir 分桶/排序/相对组名）/ `parent_group` / `group_prefix`，`build_display_rows` 只负责把分组展开成展示行 |
 | `src/config.rs` | `config.json` 读写（原子写、损坏保护、10 秒节流、大小写无关 `pathKey` 续播）、配置目录定位 |
 | `src/library.rs` / `src/paths.rs` | 扫描、多级分类树、过滤/分组/排序、路径键 |
 | `src/playlists.rs` | 歌单 `.m3u8` 读写与解析、条目 → 歌曲（本地绝对路径；远程 `tp://remote/<百分号编码 rel_path>`；相对路径/UTF-16LE/唯一文件名兜底）；目录 `<配置目录>/playlists/` |
@@ -86,6 +86,7 @@ pwsh -File rust\scripts\release.ps1 -Tag v2026.12.24 -Notes "修复了 xxx"     
 - 远程载入：单次 30 s（本地 4 s）；远程等不到 `file-loaded` 会在同一代内自动重发 `loadfile`，最多 3 次；`mpv 无法打开该文件` 这类偶发错误隔 300 ms 重试。载入 >3 s 时顶栏每秒提示 `正在载入…已等 Ns`（2026-12-22 修）。
 - 元数据按需探测：缓存命中即时补全（一次可补齐可见范围）；冷缓存每次最多新起 3 个 ffprobe，队列每轮继续泵到空为止（2026-12-23 修：之前 `added==0` 就停泵，导致可见行一直 `--:--`）。
 - 路径 fixture 用 `MAIN_SEPARATOR`；golden 比较前把 `\` 归一 `/`（golden 里目录用 `X:/m`）。
+- 模块边界（2027-01-01 第四轮重构）：`build_display_rows` 拆出 `group_view`（分桶/排序/相对组名，约 68 行）与 `group_prefix`/`parent_group`，本函数只留展示行构造（约 64 行）；`catalog.rs` 再拆出 `playlist_scope.rs`（只读 `.m3u8` 歌单作用域 116 行），`catalog.rs` 剩约 512 行（左栏循环/重扫/分类过滤/切库/元数据/歌词）。
 - 模块边界（2027-01-01 第三轮重构）：`render_now_playing`（曾 231 行）拆成空态 / 头部行 / 歌词区高度 / 歌词行 / 无歌词占位，只留约 72 行编排；`app` 再把均衡器面板拆到 `eq_panel.rs`、主循环与终端生命周期拆到 `tui.rs`，`app/mod.rs` 只剩 App 字段/new/通用/持久化（约 270 行）。
 - 模块边界（2027-01-01 第二轮重构）：`render_list`（曾 518 行）拆成布局/头部/左栏/分组/行/表头/右栏歌词七个纯辅助函数；`state.songs` 统一由 `App::sync_lib_songs()` 写入（切库、远程刷新、重扫、退出歌单四处都走它）；`app` 拆为目录模块 `app/{mod,catalog,playback,keys}.rs`（mod 只留 App 字段/new/EQ/持久化/主循环/退出，按键分发独立到 `keys.rs`，`crate::app::*` 路径与全部测试不变）。
 - 模块边界（2027-01-01 第一轮重构）：`render.rs` 只接收只读 `State`、`Opts` 与 `PlaybackView { state, speed, volume, pos, dur }` 快照——`App::playback_view()` 每帧从后端读一次，渲染层不再 `use crate::backend::MpvBackend`；`cli.rs` 独立承担参数解析、配置合并、一次性选项与 `run_main`，`app.rs` 只留运行时状态机（`toolsearch::find_tool` 负责找 ffprobe 等外部工具）。

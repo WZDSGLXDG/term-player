@@ -333,7 +333,8 @@ term-player/
    │  ├─ cli.rs              命令行入口：参数解析、配置合并、一次性选项（--set-dir/--set-remote/--show-config/--forget/--help）、启动流程 run_main
    │  ├─ app/                运行时状态机（按职责拆子模块）
    │  │  ├─ mod.rs           App 字段 / new / 通用 / 持久化（约 270 行）
-   │  │  ├─ catalog.rs       歌单作用域、曲库重扫与分类过滤、本地/远程切库、元数据队列、歌词加载
+   │  │  ├─ catalog.rs       左栏 [ ] 循环、曲库重扫与分类过滤、本地/远程切库、元数据队列、歌词加载
+   │  │  ├─ playlist_scope.rs  只读 .m3u8 歌单作用域（重读/解析/进入/退出/恢复）
    │  │  ├─ playback.rs      载入/超时重试/并发守卫、切歌、播放模式、seek、倍速
    │  │  ├─ keys.rs          按键分发（搜索 / 全局 / 导航 / 动作键）
    │  │  ├─ eq_panel.rs      均衡器面板交互（开关 / 选项 / ±1dB / 限幅）

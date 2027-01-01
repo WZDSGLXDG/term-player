@@ -154,3 +154,10 @@ Rust 侧自动测试共 **102 项**（`cargo test`，Windows，2026-12-23 清理
 - `render.rs`：`render_now_playing`（231 行）拆为 `push_no_song_empty` / `now_playing_head_lines` / `lyrics_area_height` / `lyric_view_lines` / `lyrics_placeholder_lines`，`render_now_playing` 约 72 行只做编排；输出与 27 帧 golden 完全一致。
 - `app/`：新增 `eq_panel.rs`（84 行，均衡器面板交互）与 `tui.rs`（312 行，`tick`/`render_frame`/渲染查询/`cleanup`/`quit`/`start_tui`）；`app/mod.rs` 268 行（App 字段/new/通用/持久化）；子模块共 6 个（catalog/playback/tui/keys/eq_panel/mod）。
 - 计数不变：Windows **117/0**、WSL **116/0**；fmt/clippy 通过；`--selftest --ao null` 6.78 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS；release `tp.exe` 5,314,560 B（sha256 `59A65FCF…6A1B`）。
+
+
+## 2027-01-01 第四轮重构（小步）：`group_view` 拆分、`app/playlist_scope.rs`
+
+- `render.rs`：`build_display_rows` 拆出 `group_view`（分桶/排序/相对组名，约 68 行）、`parent_group`、`group_prefix`；本函数只构造展示行（约 64 行）。
+- `app/`：从 `catalog.rs` 拆出 `playlist_scope.rs`（116 行，只读 `.m3u8` 歌单作用域：refresh/reload/activate/exit/restore）；`catalog.rs` 约 512 行；`app/` 共 7 个文件。
+- 计数不变：Windows **117/0**、WSL **116/0**；fmt/clippy 通过；`--selftest --ao null` 6.78 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS；release `tp.exe` 5,315,072 B（sha256 `E84C7AD8…48B3`）。

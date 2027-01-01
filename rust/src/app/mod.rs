@@ -1,6 +1,6 @@
 //! 应用运行时状态机 `App`：这里只放 `App` 字段、构造、通用小工具与持久化；
-//! 具体职责拆在子模块——`catalog`（歌单/曲库/远程/元数据/歌词）、`playback`（载入/切歌/模式/seek/倍速）、
-//! `keys`（按键分发）、`eq_panel`（均衡器面板）、`tui`（主循环/渲染输出/退出）。
+//! 具体职责拆在子模块——`catalog`（左栏循环/曲库/远程/元数据/歌词）、`playlist_scope`（只读 .m3u8 歌单作用域）、
+//! `playback`（载入/切歌/模式/seek/倍速）、`keys`（按键分发）、`eq_panel`（均衡器面板）、`tui`（主循环/渲染输出/退出）。
 //! 命令行解析、配置合并与启动入口在 cli.rs；界面渲染在 render.rs（只读 state + PlaybackView 快照）；自检在 selftest.rs。
 
 use std::collections::{HashMap, VecDeque};
@@ -32,6 +32,7 @@ mod catalog; // 歌单/曲库/远程库/元数据/歌词，见 app/catalog.rs
 mod eq_panel; // 均衡器面板的状态推进与按键（e 打开 / ↑↓ 选项 / ←→ ±1dB / 空格 开关），见 app/eq_panel.rs
 mod keys; // 键盘输入分发（搜索/全局/导航/动作键），见 app/keys.rs
 mod playback; // 播放控制/切歌/播放模式/seek/倍速，见 app/playback.rs
+mod playlist_scope; // 歌单作用域（外部只读 .m3u8）：重读/解析/进入/退出/恢复，见 app/playlist_scope.rs
 mod tui; // 主循环 tick / 渲染输出 / 进度查询 / 终端清理退出 / start_tui，见 app/tui.rs
 
 pub const KEY_UP: &str = "\x1b[A";

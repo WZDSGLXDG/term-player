@@ -1161,9 +1161,9 @@ struct DisplayRows {
     song_indent: isize,
 }
 
-/// 中栏分组：按 `relDir` 分桶，桶的顺序跟分类树（`state.dirs`）一致；歌单作用域不分组（保持 m3u8 顺序）。
-/// 组名相对当前分类（选中「中V」时，它自己的歌显示成「(本目录)」，子文件夹只写「眠」）。
-fn build_display_rows(state: &State, song_col_w: isize) -> DisplayRows {
+/// 把 `state.view` 按 `relDir` 分桶：桶的顺序跟分类树（`state.dirs`）一致；歌单作用域不分组（保持 m3u8 顺序）。
+/// 组名 `rel` 已相对当前分类：选中「中V」时，它自己的歌显示成「(本目录)」，子文件夹只写「眠」。
+fn group_view(state: &State) -> Vec<Group> {
     let playlist_mode = state.playlist_scope.is_some();
     let mut by_dir: Vec<(String, Vec<usize>)> = Vec::new();
     for (i, it) in state.view.iter().enumerate() {
@@ -1193,6 +1193,12 @@ fn build_display_rows(state: &State, song_col_w: isize) -> DisplayRows {
             order.push(k.clone());
         }
     }
+    if playlist_mode {
+        return vec![Group {
+            rel: String::new(),
+            idxs: (0..state.view.len()).collect(),
+        }];
+    }
 
     let eff = eff_dir_filter(state);
     let rel_key = |k: &str| -> String {
@@ -1211,48 +1217,51 @@ fn build_display_rows(state: &State, song_col_w: isize) -> DisplayRows {
             }
         }
     };
-    let parent_rel =
-        |rel: &str| -> Option<String> { rel.rfind(MAIN_SEPARATOR).map(|i| rel[..i].to_string()) };
-    let groups: Vec<Group> = if playlist_mode {
-        vec![Group {
-            rel: String::new(),
-            idxs: (0..state.view.len()).collect(),
-        }]
+    order
+        .iter()
+        .map(|k| Group {
+            rel: rel_key(k),
+            idxs: by_dir
+                .iter()
+                .find(|(kk, _)| kk == k)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// 组名上一级（`relDir` 是相对路径，按平台分隔符切）。
+fn parent_group(rel: &str) -> Option<String> {
+    rel.rfind(MAIN_SEPARATOR).map(|i| rel[..i].to_string())
+}
+
+/// 组头前缀（├─ / └─ + 祖父级的竖线）：DFS 序保证父组先出现，照着「谁是不是同级最后一个」推。
+fn group_prefix(rel: &str, last_rel: &HashMap<Option<String>, String>) -> String {
+    let sep_s = MAIN_SEPARATOR.to_string();
+    let segs: Vec<&str> = if rel.is_empty() {
+        Vec::new()
     } else {
-        order
-            .iter()
-            .map(|k| Group {
-                rel: rel_key(k),
-                idxs: by_dir
-                    .iter()
-                    .find(|(kk, _)| kk == k)
-                    .map(|(_, v)| v.clone())
-                    .unwrap_or_default(),
-            })
-            .collect()
+        rel.split(MAIN_SEPARATOR).collect()
     };
+    let mut prefix = String::new();
+    for i in 1..segs.len() {
+        let anc = segs[..i].join(&sep_s);
+        let is_last = last_rel.get(&parent_group(&anc)).map(|s| s.as_str()) == Some(anc.as_str());
+        prefix.push_str(if is_last { "   " } else { "│  " });
+    }
+    let is_last = last_rel.get(&parent_group(rel)).map(|s| s.as_str()) == Some(rel);
+    prefix.push_str(if is_last { "└─" } else { "├─" });
+    prefix
+}
+
+/// 把 `group_view` 的结果展开成展示行（组头 + 歌）并记录歌下标 → 展示行号；只有一组时不画组头。
+fn build_display_rows(state: &State, song_col_w: isize) -> DisplayRows {
+    let groups = group_view(state);
+    let eff = eff_dir_filter(state);
     let mut last_rel: HashMap<Option<String>, String> = HashMap::new();
     for g in &groups {
-        last_rel.insert(parent_rel(&g.rel), g.rel.clone());
+        last_rel.insert(parent_group(&g.rel), g.rel.clone());
     }
-    let sep_s = MAIN_SEPARATOR.to_string();
-    // DFS 序保证父组先出现，祖先前缀照着「谁是不是同级最后一个」推
-    let group_prefix = |rel: &str| -> String {
-        let segs: Vec<&str> = if rel.is_empty() {
-            Vec::new()
-        } else {
-            rel.split(MAIN_SEPARATOR).collect()
-        };
-        let mut prefix = String::new();
-        for i in 1..segs.len() {
-            let anc = segs[..i].join(&sep_s);
-            let is_last = last_rel.get(&parent_rel(&anc)).map(|s| s.as_str()) == Some(anc.as_str());
-            prefix.push_str(if is_last { "   " } else { "│  " });
-        }
-        let is_last = last_rel.get(&parent_rel(rel)).map(|s| s.as_str()) == Some(rel);
-        prefix.push_str(if is_last { "└─" } else { "├─" });
-        prefix
-    };
 
     let song_indent: isize = if groups.len() > 1 { 2 } else { 0 }; // 歌比组头多缩两格，层级一眼可见；只有一组就别缩了
     let mut disp: Vec<Disp> = Vec::new(); // 展示行：组头 + 歌
@@ -1272,7 +1281,7 @@ fn build_display_rows(state: &State, song_col_w: isize) -> DisplayRows {
             } else {
                 "(根目录)"
             };
-            let gp = group_prefix(&g.rel);
+            let gp = group_prefix(&g.rel, &last_rel);
             // 组头必须在中栏宽度内截断：只拼不截会让整行顶穿右栏
             let label_w = (song_col_w - 3 - ui::width(&gp) as isize).max(1) as usize;
             let text = format!(
