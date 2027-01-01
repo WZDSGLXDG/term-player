@@ -332,10 +332,12 @@ term-player/
    │  ├─ main.rs             入口、panic 时恢复终端
    │  ├─ cli.rs              命令行入口：参数解析、配置合并、一次性选项（--set-dir/--set-remote/--show-config/--forget/--help）、启动流程 run_main
    │  ├─ app/                运行时状态机（按职责拆子模块）
-   │  │  ├─ mod.rs           App 字段 / new / 通用 / 均衡器面板 / 持久化 / 主循环 / 清理退出
+   │  │  ├─ mod.rs           App 字段 / new / 通用 / 持久化（约 270 行）
    │  │  ├─ catalog.rs       歌单作用域、曲库重扫与分类过滤、本地/远程切库、元数据队列、歌词加载
    │  │  ├─ playback.rs      载入/超时重试/并发守卫、切歌、播放模式、seek、倍速
-   │  │  └─ keys.rs          按键分发（搜索 / 全局 / 导航 / 动作键）
+   │  │  ├─ keys.rs          按键分发（搜索 / 全局 / 导航 / 动作键）
+   │  │  ├─ eq_panel.rs      均衡器面板交互（开关 / 选项 / ±1dB / 限幅）
+   │  │  └─ tui.rs           主循环 tick、渲染输出、渲染查询、cleanup/quit、start_tui
    │  ├─ backend.rs          mpv 后端（命名管道 / Unix socket JSON IPC、Windows Job Object）
    │  ├─ render.rs           一帧构造、差分重绘、进度条、歌词区、列表区、均衡器面板、左栏歌单区
    │  ├─ config.rs           配置读写（原子写、损坏保护）、续播记录

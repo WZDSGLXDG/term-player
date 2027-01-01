@@ -712,51 +712,52 @@ pub fn render_help(state: &State, cols: usize) -> (String, usize) {
 // ---------------- 歌词视图（正在播放） ----------------
 
 #[allow(clippy::too_many_arguments)]
-fn render_now_playing(
-    out: &mut Vec<String>,
+/// 歌词视图没在播放时的一屏：一行空行 + 居中的「为什么没歌」+ 补到提示条上一行。
+/// 原因分场景：库是空的 / 被搜索或分类筛掉了 / 只是还没开始播。
+fn push_no_song_empty(out: &mut Vec<String>, state: &State, cols: usize, bottom: isize) {
+    out.push(String::new());
+    let mut why = "库里没有音频文件，或目录为空".to_string();
+    if !state.view.is_empty() {
+        why = "未在播放（Enter 或空格开始）".to_string();
+    } else if state.playlist_scope.is_some() {
+        why = if !state.filter.is_empty() {
+            "歌单里没有匹配的歌（按 Esc 清掉搜索）".to_string()
+        } else {
+            "歌单里没有可播放的歌（[ ] 换歌单，Esc 回曲库）".to_string()
+        };
+    } else if !state.songs.is_empty() {
+        why = if !state.filter.is_empty() {
+            "没有匹配的歌（按 Esc 清掉搜索）".to_string()
+        } else {
+            format!("「{}」下没有歌", eff_dir_filter(state).unwrap_or("全部"))
+        };
+    }
+    out.push(format!(
+        "{}{}{}",
+        ui::fg(245),
+        ui::center(&why, cols),
+        ui::RESET
+    ));
+    // 补到提示条上面一行（不是固定第 4 行起）：否则最后一行永远空着
+    while (out.len() as isize) < bottom {
+        out.push(String::new());
+    }
+}
+
+/// 歌词视图顶部：空行 + 歌名 + 歌手/专辑（可带 [目录] 标签）+ 音频信息 + 进度条 + 分隔线。
+#[allow(clippy::too_many_arguments)]
+fn now_playing_head_lines(
     state: &State,
     playback: Option<&PlaybackView>,
     opts: &Opts,
     cols: usize,
-    rows: usize,
-    s: Option<&Song>,
+    s: &Song,
     pos: f64,
     dur: f64,
     now_ms: u64,
-) {
+) -> Vec<String> {
     let cols_i = cols as isize;
-    let bottom = rows as isize - 1; // 提示行贴最后一行，下面不再留空
-    let Some(s) = s else {
-        out.push(String::new());
-        // 同样分场景：库是空的 / 被搜索或分类筛掉了 / 只是还没开始播
-        let mut why = "库里没有音频文件，或目录为空".to_string();
-        if !state.view.is_empty() {
-            why = "未在播放（Enter 或空格开始）".to_string();
-        } else if state.playlist_scope.is_some() {
-            why = if !state.filter.is_empty() {
-                "歌单里没有匹配的歌（按 Esc 清掉搜索）".to_string()
-            } else {
-                "歌单里没有可播放的歌（[ ] 换歌单，Esc 回曲库）".to_string()
-            };
-        } else if !state.songs.is_empty() {
-            why = if !state.filter.is_empty() {
-                "没有匹配的歌（按 Esc 清掉搜索）".to_string()
-            } else {
-                format!("「{}」下没有歌", eff_dir_filter(state).unwrap_or("全部"))
-            };
-        }
-        out.push(format!(
-            "{}{}{}",
-            ui::fg(245),
-            ui::center(&why, cols),
-            ui::RESET
-        ));
-        // 补到提示条上面一行（不是固定第 4 行起）：否则最后一行永远空着
-        while (out.len() as isize) < bottom {
-            out.push(String::new());
-        }
-        return;
-    };
+    let mut out: Vec<String> = Vec::new();
     out.push(String::new());
     out.push(format!(
         " {}{}{}{}",
@@ -825,61 +826,22 @@ fn render_now_playing(
         "─".repeat((cols_i - 2).max(0) as usize),
         ui::RESET
     ));
+    out
+}
 
-    // 歌词区
-    let top = out.len() as isize;
-    let avail = (bottom - top).max(0) as usize;
-    // 歌词区高度：默认占可用高度的 70%（最少 3 行、最多 14 行），可用 --lyrics-lines 固定
-    let area: usize = if opts.lyrics_lines > 0 {
-        avail.min(opts.lyrics_lines)
+/// 歌词区高度：默认占可用高度的 70%（最少 3 行、最多 14 行），可用 `--lyrics-lines` 固定。
+fn lyrics_area_height(avail: usize, lyrics_lines: usize) -> usize {
+    if lyrics_lines > 0 {
+        avail.min(lyrics_lines)
     } else {
         let target = js_round(avail as f64 * 0.7) as isize;
         let clamped = target.clamp(3, 14) as usize;
         avail.min(clamped)
-    };
-    // 剩余空间上下均分，让歌词块整体居中
-    let margin = (avail - area) / 2;
-    for _ in 0..margin {
-        out.push(String::new());
     }
-    let Some(lrc) = state.lrc.as_ref() else {
-        // 空间不够时一条都不补：宁可这屏空着，也不能把底部提示条顶出屏幕
-        if (out.len() as isize) + 1 < bottom {
-            let why = if !state.lyrics_ready {
-                "歌词加载中…"
-            } else if s.url.is_some() {
-                "远程库没有歌词"
-            } else if state.lyrics_index.is_empty() {
-                "没有找到歌词文件"
-            } else {
-                "这首歌没有匹配到歌词"
-            };
-            out.push(String::new());
-            out.push(format!(
-                "{}{}{}",
-                ui::fg(242),
-                ui::center(why, cols),
-                ui::RESET
-            ));
-            if state.lyrics_ready && !state.lyrics_index.is_empty() && (out.len() as isize) < bottom
-            {
-                out.push(format!(
-                    "{}{}{}",
-                    ui::fg(238),
-                    ui::center(
-                        &format!("已索引 {} 个歌词文件", state.lyrics_index.len()),
-                        cols
-                    ),
-                    ui::RESET
-                ));
-            }
-        }
-        while (out.len() as isize) < bottom {
-            out.push(String::new());
-        }
-        return;
-    };
+}
 
+/// 有歌词时的行：上下留白居中、以当前句为中心滚动；当前句 195 高亮，其余 241。
+fn lyric_view_lines(lrc: &Lrc, pos: f64, cols_i: isize, area: usize) -> Vec<String> {
     let idx = current_lrc_index(Some(lrc), pos);
     let lines = &lrc.lines;
     let pad_top = if lines.len() < area {
@@ -887,6 +849,7 @@ fn render_now_playing(
     } else {
         0
     };
+    let mut out: Vec<String> = Vec::new();
     for _ in 0..pad_top {
         out.push(String::new());
     }
@@ -911,6 +874,95 @@ fn render_now_playing(
                 }
             }
         }
+    }
+    out
+}
+
+/// 没歌词时的占位行（空间不够时一条都不补：宁可这屏空着，也不能把底部提示条顶出屏幕）。
+fn lyrics_placeholder_lines(
+    state: &State,
+    s: &Song,
+    cols: usize,
+    out_len: isize,
+    bottom: isize,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if out_len + 1 < bottom {
+        let why = if !state.lyrics_ready {
+            "歌词加载中…"
+        } else if s.url.is_some() {
+            "远程库没有歌词"
+        } else if state.lyrics_index.is_empty() {
+            "没有找到歌词文件"
+        } else {
+            "这首歌没有匹配到歌词"
+        };
+        out.push(String::new());
+        out.push(format!(
+            "{}{}{}",
+            ui::fg(242),
+            ui::center(why, cols),
+            ui::RESET
+        ));
+        if state.lyrics_ready
+            && !state.lyrics_index.is_empty()
+            && out_len + (out.len() as isize) < bottom
+        {
+            out.push(format!(
+                "{}{}{}",
+                ui::fg(238),
+                ui::center(
+                    &format!("已索引 {} 个歌词文件", state.lyrics_index.len()),
+                    cols
+                ),
+                ui::RESET
+            ));
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_now_playing(
+    out: &mut Vec<String>,
+    state: &State,
+    playback: Option<&PlaybackView>,
+    opts: &Opts,
+    cols: usize,
+    rows: usize,
+    s: Option<&Song>,
+    pos: f64,
+    dur: f64,
+    now_ms: u64,
+) {
+    let cols_i = cols as isize;
+    let bottom = rows as isize - 1; // 提示行贴最后一行，下面不再留空
+    let Some(s) = s else {
+        push_no_song_empty(out, state, cols, bottom);
+        return;
+    };
+    out.extend(now_playing_head_lines(
+        state, playback, opts, cols, s, pos, dur, now_ms,
+    ));
+
+    // 歌词区：剩余空间上下均分，让歌词块整体居中
+    let top = out.len() as isize;
+    let avail = (bottom - top).max(0) as usize;
+    let area = lyrics_area_height(avail, opts.lyrics_lines);
+    let margin = (avail - area) / 2;
+    for _ in 0..margin {
+        out.push(String::new());
+    }
+    if let Some(lrc) = state.lrc.as_ref() {
+        out.extend(lyric_view_lines(lrc, pos, cols_i, area));
+    } else {
+        out.extend(lyrics_placeholder_lines(
+            state,
+            s,
+            cols,
+            out.len() as isize,
+            bottom,
+        ));
     }
     // 补齐到 bottom，保证提示行永远贴在最后一行
     while (out.len() as isize) < bottom {
