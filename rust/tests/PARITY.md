@@ -131,3 +131,12 @@ Rust 侧自动测试共 **102 项**（`cargo test`，Windows，2026-12-23 清理
 - 代码：`state.rs` 删 `show_hints`；`config.rs::play_state_record` 去掉 `show_hints` 参数与 `showHints` 写入；`app.rs` 删 `showHints` 读取、`"?" => toggle_hints()` 与 `toggle_hints()`；`render.rs` 删 `help_items` 末尾 `? 提示`、恢复 `render_lines` 始终 `render_help(...)`、删 `hint_toggle_line()`；旧 `showHints` 键被忽略。
 - 测试：删 `render::tests::hints_can_be_hidden_but_contextual_help_stays`；`app_behaviour::question_mark_toggles_hints_and_persists` → `question_mark_is_no_longer_a_hints_toggle`（`?` 无消息且不写盘，`showHints` 不再出现在配置里；搜索框内 `?` 仍为普通字符）；`tests/golden/list__200x30.txt`、`lyrics__200x30.txt` 恢复为不含 `? 提示` 的 Node 基线；27 帧 golden 全部通过。
 - 计数：`cargo test` Windows **116/0**（68 lib + 21 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http）；WSL **115/0**（67 lib）；fmt/clippy 通过；`--selftest --ao null` 6.79 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS（含歌单左栏/`[` `]` 循环未受影响，`?` 后底栏仍是完整提示条、无消息、配置无 `showHints`）。
+
+
+## 2027-01-01 晚：重构（`cli.rs` 拆分 + `render` 只依赖 `PlaybackView` 快照）
+
+- 先提交当前功能批（`2b2ccad`：歌单改版 + 撤销 `?` + 歌单持久化/退出不补帧），再做纯结构重构，行为/输出不变。
+- `src/cli.rs`（新）：`parse_args`、`js_parse_int/number/parse_float`、`ask_for_dir`、`print_usage_short`、`print_help`、`merge_config_into_opts`、`run_main`；`find_tool` → `toolsearch::find_tool`；`main.rs` 调 `tp::cli::run_main`；`tests/args_and_keys.rs` 改 `use tp::cli::parse_args`，`tests/playlists.rs` 改 `cli::merge_config_into_opts`。`app.rs` 只剩运行时状态机（2,587 → 1,917 行）。
+- `PlaybackView`（`state.rs`，`{ state, speed, volume, pos, dur }`）：`App::playback_view()` 每帧从后端读一次；`render_lines/render_list/render_now_playing/progress_line` 改收 `Option<&PlaybackView>`；`render.rs` 不再依赖 `MpvBackend`；`selftest.rs`、`golden_frames.rs`、render 单测改为传快照（golden 值：playing/1.0/80.0/12.3/200.0，27 帧逐行不变）。
+- 新增 `app_behaviour::playback_view_is_a_pure_snapshot_of_backend`（`None` 无后端；五字段；值拷贝解耦后续后端变化；Default = stopped/1x）。
+- 计数：`cargo test` Windows **117/0**（68 lib + 22 app_behaviour + 11 args_and_keys + 1 golden_frames + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http）；WSL **116/0**（67 lib）；fmt/clippy 通过；`--selftest --ao null` 6.79 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS。

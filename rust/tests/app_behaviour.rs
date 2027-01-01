@@ -1121,6 +1121,34 @@ fn question_mark_is_no_longer_a_hints_toggle() {
 }
 
 #[test]
+fn playback_view_is_a_pure_snapshot_of_backend() {
+    // 渲染层不再依赖 MpvBackend：App 把后端读成一份 PlaybackView 快照（state/speed/volume/pos/dur）。
+    let mut app = app_with("playback-view", vec![song("/m/a.mp3", "")]);
+    assert!(app.playback_view().is_none(), "没有后端时没有快照");
+    with_backend(&mut app, 90.0, 200.0);
+    let b = app.backend.clone().unwrap();
+    b.debug_set("/m/a.mp3", 200.0, "playing", 42.5);
+    let v = app.playback_view().expect("有后端应有快照");
+    assert_eq!(v.state, "playing");
+    assert_eq!(v.speed, 1.0);
+    assert_eq!(v.volume, 90.0);
+    assert!((v.pos - 42.5).abs() < 0.5, "pos = {}", v.pos);
+    assert_eq!(v.dur, 200.0);
+    // 快照是值拷贝：后端之后变化不会改动已取出的那一份（渲染一帧用同一份数据）
+    b.debug_set("/m/b.mp3", 120.0, "paused", 7.0);
+    assert_eq!(v.state, "playing");
+    assert_eq!(v.dur, 200.0);
+    let v2 = app.playback_view().unwrap();
+    assert_eq!(v2.state, "paused");
+    assert_eq!(v2.dur, 120.0);
+    // 无后端时渲染用的默认快照
+    let d = tp::state::PlaybackView::default();
+    assert_eq!(d.state, "stopped");
+    assert_eq!(d.speed, 1.0);
+    assert_eq!(d.dur, 0.0);
+}
+
+#[test]
 fn tick_after_quit_does_not_render_or_touch_state() {
     // 回归：q 若正好落在 50ms tick 窗口里，主循环曾经在 cleanup()（已发 LEAVE_ALT）之后
     // 又 tick 一帧，把进度条画到主屏 → 退出后终端里留着一条进度条。

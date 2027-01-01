@@ -10,6 +10,6 @@ fn main() {
         default_hook(info);
     }));
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = tp::app::run_main(&args);
+    let code = tp::cli::run_main(&args);
     std::process::exit(code);
 }

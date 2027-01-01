@@ -6,12 +6,11 @@
 use std::fs;
 use std::path::PathBuf;
 
-use tp::backend::{BackendOpts, MpvBackend};
 use tp::eq::EqState;
 use tp::library::{DirCount, Meta, Song};
 use tp::lyrics::LrcLine;
 use tp::render;
-use tp::state::{Lrc, Opts, State};
+use tp::state::{Lrc, Opts, PlaybackView, State};
 use tp::ui;
 
 fn nest_dir() -> String {
@@ -278,21 +277,15 @@ fn make_state(name: &str) -> State {
     s
 }
 
-fn mk_backend(state: &State) -> MpvBackend {
-    let b = MpvBackend::new(BackendOpts {
-        exe: "mpv".into(),
+/// 渲染只依赖播放快照；等价于旧版用 detached backend 设的 `(file, 200.0, "playing", 12.3)`、音量 80、1x。
+fn mk_playback() -> PlaybackView {
+    PlaybackView {
+        state: "playing".into(),
+        speed: 1.0,
         volume: 80.0,
-        volume_max: 200.0,
-        ao: String::new(),
-        eq: state.eq.clone(),
-    });
-    let path = state
-        .playing
-        .as_ref()
-        .map(|s| s.path.as_str())
-        .unwrap_or("");
-    b.debug_set(path, 200.0, "playing", 12.3);
-    b
+        pos: 12.3,
+        dur: 200.0,
+    }
 }
 
 /// 换行符之外，golden 文本里的目录分隔符也按平台归一化（Windows golden 用 `\`）。
@@ -326,8 +319,8 @@ fn golden_frames_match_node() {
             dir: Some("X:/m".into()),
             ..Opts::default()
         };
-        let backend = mk_backend(&state);
-        let frame = render::render_lines(&state, Some(&backend), &opts, cols, rows, 0);
+        let playback = mk_playback();
+        let frame = render::render_lines(&state, Some(&playback), &opts, cols, rows, 0);
         let got: Vec<String> = frame
             .lines
             .iter()

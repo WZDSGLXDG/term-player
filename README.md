@@ -330,7 +330,8 @@ term-player/
    ├─ PLAN.md                重写计划与逐里程碑验收记录
    ├─ src/
    │  ├─ main.rs             入口、panic 时恢复终端
-   │  ├─ app.rs              状态机：参数解析、库/歌词/播放/按键、主循环、元数据队列、歌单作用域与 [ ] 循环
+   │  ├─ cli.rs              命令行入口：参数解析、配置合并、一次性选项（--set-dir/--set-remote/--show-config/--forget/--help）、启动流程 run_main
+   │  ├─ app.rs              运行时状态机：库/歌词/播放/按键、主循环、元数据队列、歌单作用域与 [ ] 循环
    │  ├─ backend.rs          mpv 后端（命名管道 / Unix socket JSON IPC、Windows Job Object）
    │  ├─ render.rs           一帧构造、差分重绘、进度条、歌词区、列表区、均衡器面板、左栏歌单区
    │  ├─ config.rs           配置读写（原子写、损坏保护）、续播记录
@@ -375,13 +376,13 @@ tp                      # 新终端里直接可用
 
 ```powershell
 cd rust
-cargo test                      # 116 项：68 lib + 21 app_behaviour + 11 args_and_keys + 1 golden(27 帧) + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http
+cargo test                      # 117 项：68 lib + 22 app_behaviour + 11 args_and_keys + 1 golden(27 帧) + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http
 cargo clippy --all-targets -- -D warnings
 .\target\release\tp.exe "<你的音乐目录>" --selftest    # 扫描 / 元数据 / 播放 / seek / 暂停 / 倍速 / 文件监视（真的会放约 2 秒，音量 5）
 .\target\release\tp.exe "<你的音乐目录>" --rendertest  # 打印一帧并报告有没有超宽行（TP_COLS / TP_ROWS 指定尺寸）
 ```
 
-`--selftest` 会在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。Linux / WSL 上 `cargo test` 为 115 项（`job_object_kills_child_when_handle_closes` 是 Windows 专属）。终端边界自动化需要 `pip install pywinpty`：`python rust\scripts\test-terminal.py --library "<你的音乐目录>"`。Android 交叉构建需要 NDK：`powershell -File rust\scripts\build-android.ps1 -Ndk <NDK 目录>`。
+`--selftest` 会在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。Linux / WSL 上 `cargo test` 为 116 项（`job_object_kills_child_when_handle_closes` 是 Windows 专属）。终端边界自动化需要 `pip install pywinpty`：`python rust\scripts\test-terminal.py --library "<你的音乐目录>"`。Android 交叉构建需要 NDK：`powershell -File rust\scripts\build-android.ps1 -Ndk <NDK 目录>`。
 
 ## 开发方式
 

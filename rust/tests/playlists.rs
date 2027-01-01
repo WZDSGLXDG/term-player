@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use tp::app::{self, App};
+use tp::cli;
 use tp::config::ConfigStore;
 use tp::library::Song;
 use tp::playlists;
@@ -486,7 +487,7 @@ fn playlist_scope_is_remembered_across_restarts_until_esc() {
     // 会话 2（模拟重启）：读配置 → merge → refresh → restore
     let mut app2 = make_app(false);
     let map = app2.cfg.load();
-    app::merge_config_into_opts(&mut app2.opts, &mut app2.state, &map);
+    cli::merge_config_into_opts(&mut app2.opts, &mut app2.state, &map);
     app2.refresh_playlists();
     let saved = map
         .get("playlist")
@@ -527,7 +528,7 @@ fn playlist_scope_is_remembered_across_restarts_until_esc() {
     assert!(v2["playlist"].is_null(), "回曲库后应清掉 playlist: {}", v2);
     let mut app3 = make_app(false);
     let map3 = app3.cfg.load();
-    app::merge_config_into_opts(&mut app3.opts, &mut app3.state, &map3);
+    cli::merge_config_into_opts(&mut app3.opts, &mut app3.state, &map3);
     app3.refresh_playlists();
     assert!(map3.get("playlist").map(|v| v.is_null()).unwrap_or(true));
     assert!(app3.state.playlist_scope.is_none());

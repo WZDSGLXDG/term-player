@@ -1,7 +1,8 @@
 //! 参数解析与按键序列解析（对应 Node `test/run-tests.js` 的
 //! 「参数解析」「按键序列解析」两个区块）+ 载入并发守卫。
 
-use tp::app::{parse_args, split_keys, App};
+use tp::app::{split_keys, App};
+use tp::cli::parse_args;
 use tp::config::ConfigStore;
 use tp::library::{Meta, Song};
 use tp::state::Opts;

@@ -96,6 +96,30 @@ impl Default for Opts {
     }
 }
 
+/// 渲染一帧所需的播放快照：由 `App::playback_view()` 从后端读一次，渲染层只依赖这份纯数据，
+/// 不依赖 mpv 的具体实现（旧版 render 直接拿 `&MpvBackend`，实际只读这五个值）。
+#[derive(Clone, Debug)]
+pub struct PlaybackView {
+    /// "playing" / "paused" / "stopped"（对应 mpv 的 playback state）
+    pub state: String,
+    pub speed: f64,
+    pub volume: f64,
+    pub pos: f64,
+    pub dur: f64,
+}
+
+impl Default for PlaybackView {
+    fn default() -> Self {
+        Self {
+            state: "stopped".to_string(),
+            speed: 1.0,
+            volume: 0.0,
+            pos: 0.0,
+            dur: 0.0,
+        }
+    }
+}
+
 /// 整个播放器的界面状态（对应 Node player.js 的 state）。
 #[derive(Clone, Debug)]
 pub struct State {

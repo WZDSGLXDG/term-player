@@ -103,9 +103,10 @@ pub fn rendertest(app: &mut App) {
 
     for mode in ["lyrics", "list"] {
         app.state.view_mode = mode.to_string();
+        let playback = app.playback_view();
         let frame = render::render_lines(
             &app.state,
-            app.backend.as_deref(),
+            playback.as_ref(),
             &app.opts,
             cols,
             rows,

@@ -1,16 +1,15 @@
 //! 终端渲染：一帧的构造、差分重绘、进度条、歌词区、列表区。
-//! 逐条对齐 Node 版 lib/render.js：只读 state / backend / opts，不改它们。
+//! 逐条对齐 Node 版 lib/render.js：只读 state / playback / opts，不改它们。
 //!
 //! 与 Node 的差别只在「时间」和「输出」：
 //! - Node 里 `Date.now()` 的用途（消息过期、进度条脉冲帧、输入光标）统一用传入的 `now_ms`；
 //! - Node 直接写 stdout / 读全局 `lastFrame`，这里拆成纯函数 `render_lines`（返回整帧）和
 //!   `draw_frame`（按 `full_redraw` / `last_frame` 做整帧或差分输出）。
 
-use crate::backend::MpvBackend;
 use crate::eq::{self, EqKind};
 use crate::format::{fmt_info, song_artist, song_label};
 use crate::library::{Song, ROOT_DIR_NAME};
-use crate::state::{Lrc, Opts, State};
+use crate::state::{Lrc, Opts, PlaybackView, State};
 use crate::ui;
 use std::collections::HashMap;
 use std::path::MAIN_SEPARATOR;
@@ -184,7 +183,7 @@ pub fn progress_bar(pos: f64, dur: f64, w: usize, now_ms: u64) -> String {
 /// 进度条那一行：列表视图和歌词视图共用，保证两种视图都能看到进度。
 pub fn progress_line(
     _state: &State,
-    backend: Option<&MpvBackend>,
+    playback: Option<&PlaybackView>,
     _opts: &Opts,
     cols: usize,
     pos: f64,
@@ -192,8 +191,8 @@ pub fn progress_line(
     now_ms: u64,
 ) -> String {
     let cols_i = cols as isize;
-    let st: String = match backend {
-        Some(b) => b.state(),
+    let st: String = match playback {
+        Some(p) => p.state.clone(),
         None => "stopped".to_string(),
     };
     let icon = if st == "playing" {
@@ -209,9 +208,9 @@ pub fn progress_line(
         0
     };
     let time_txt = format!("{} / {}", ui::fmt_time(pos), ui::fmt_time(dur));
-    let spd: f64 = match backend {
-        Some(b) => {
-            let v = b.speed();
+    let spd: f64 = match playback {
+        Some(p) => {
+            let v = p.speed;
             if v != 0.0 && !v.is_nan() {
                 v
             } else {
@@ -221,8 +220,8 @@ pub fn progress_line(
         None => 1.0,
     };
     let spd_txt = format!("{}x", if spd > 0.0 { spd } else { 1.0 });
-    let vol_txt = match backend {
-        Some(b) => format!("vol {}", b.volume()),
+    let vol_txt = match playback {
+        Some(p) => format!("vol {}", p.volume),
         None => String::new(),
     };
     // 右侧信息按可用宽度分三档：完整 → 去掉音量 → 只留状态和倍速
@@ -716,7 +715,7 @@ pub fn render_help(state: &State, cols: usize) -> (String, usize) {
 fn render_now_playing(
     out: &mut Vec<String>,
     state: &State,
-    backend: Option<&MpvBackend>,
+    playback: Option<&PlaybackView>,
     opts: &Opts,
     cols: usize,
     rows: usize,
@@ -819,7 +818,7 @@ fn render_now_playing(
         ui::RESET
     ));
 
-    out.push(progress_line(state, backend, opts, cols, pos, dur, now_ms));
+    out.push(progress_line(state, playback, opts, cols, pos, dur, now_ms));
     out.push(format!(
         " {}{}{}",
         ui::fg(237),
@@ -935,7 +934,7 @@ enum Disp {
 fn render_list(
     out: &mut Vec<String>,
     state: &State,
-    backend: Option<&MpvBackend>,
+    playback: Option<&PlaybackView>,
     opts: &Opts,
     cols: usize,
     rows: usize,
@@ -944,11 +943,11 @@ fn render_list(
     let cols_i = cols as isize;
     let list_bottom = rows as isize - 1;
     let s = state.playing.as_ref();
-    let pos = backend.map(|b| b.position()).unwrap_or(0.0);
+    let pos = playback.map(|p| p.pos).unwrap_or(0.0);
     let dur = s
         .and_then(|s| s.meta.as_ref())
         .and_then(|m| truthy_num(m.duration))
-        .or_else(|| backend.and_then(|b| truthy_num(b.duration())))
+        .or_else(|| playback.and_then(|p| truthy_num(p.dur)))
         .unwrap_or(0.0);
     let playlist_mode = state.playlist_scope.is_some();
 
@@ -998,7 +997,7 @@ fn render_list(
         line.push_str(&tail);
         line.push_str(ui::RESET);
         out.push(line);
-        out.push(progress_line(state, backend, opts, cols, pos, dur, now_ms));
+        out.push(progress_line(state, playback, opts, cols, pos, dur, now_ms));
     } else {
         // 空列表要说清为什么空：整个目录没歌，还是被分类/搜索筛掉了——否则只是一片空白
         let mut empty = "未在播放（↑↓ 选曲，Enter 或空格开始）".to_string();
@@ -1457,7 +1456,7 @@ fn render_list(
 /// 不写 stdout、不改 state；`cursor_col` 仅当 `state.input_mode` 时由输入框得到（1-based 列）。
 pub fn render_lines(
     state: &State,
-    backend: Option<&MpvBackend>,
+    playback: Option<&PlaybackView>,
     opts: &Opts,
     cols: usize,
     rows: usize,
@@ -1465,11 +1464,11 @@ pub fn render_lines(
 ) -> RenderFrame {
     let mut out: Vec<String> = Vec::new();
     let s = state.playing.as_ref();
-    let pos = backend.map(|b| b.position()).unwrap_or(0.0);
+    let pos = playback.map(|p| p.pos).unwrap_or(0.0);
     let dur = s
         .and_then(|s| s.meta.as_ref())
         .and_then(|m| truthy_num(m.duration))
-        .or_else(|| backend.and_then(|b| truthy_num(b.duration())))
+        .or_else(|| playback.and_then(|p| truthy_num(p.dur)))
         .unwrap_or(0.0);
 
     // 第 1 行：曲库概况 / 歌单作用域 + 当前分类 + 临时消息
@@ -1552,10 +1551,10 @@ pub fn render_lines(
     if state.eq_panel.is_some() {
         render_eq_panel(&mut out, state, cols, rows);
     } else if state.view_mode == "list" {
-        render_list(&mut out, state, backend, opts, cols, rows, now_ms);
+        render_list(&mut out, state, playback, opts, cols, rows, now_ms);
     } else {
         render_now_playing(
-            &mut out, state, backend, opts, cols, rows, s, pos, dur, now_ms,
+            &mut out, state, playback, opts, cols, rows, s, pos, dur, now_ms,
         );
     }
 
@@ -2339,8 +2338,14 @@ mod tests {
     fn progress_line_adapts_to_width() {
         let st = base_state();
         let opts = Opts::default();
-        let backend = MpvBackend::detached();
-        let l = progress_line(&st, Some(&backend), &opts, 120, 88.0, 200.0, 0);
+        let play = PlaybackView {
+            state: "playing".into(),
+            speed: 1.0,
+            volume: 80.0,
+            pos: 88.0,
+            dur: 200.0,
+        };
+        let l = progress_line(&st, Some(&play), &opts, 120, 88.0, 200.0, 0);
         let p = plain(&l);
         assert!(p.contains("vol "), "{:?}", p);
         assert!(p.contains("1x"));
@@ -2350,7 +2355,7 @@ mod tests {
         assert!(ui::width(&p) <= 120);
         assert_eq!(ui::width(&p), 119);
         for cols in [100usize, 80, 60, 40, 20] {
-            let l = progress_line(&st, Some(&backend), &opts, cols, 88.0, 200.0, 0);
+            let l = progress_line(&st, Some(&play), &opts, cols, 88.0, 200.0, 0);
             assert!(
                 ui::width(&plain(&l)) <= cols,
                 "cols={} -> {:?}",
@@ -2406,9 +2411,14 @@ mod tests {
         // 只有 progressBar 的填充比例会 clamp 到 1；真实 backend 的 position() 自己会 clamp。
         let st = base_state();
         let opts = Opts::default();
-        let backend = MpvBackend::detached();
-        backend.debug_set("x.flac", 200.0, "playing", 215.7);
-        let l = progress_line(&st, Some(&backend), &opts, 80, 215.7, 200.0, 0);
+        let play = PlaybackView {
+            state: "playing".into(),
+            speed: 1.0,
+            volume: 80.0,
+            pos: 215.7,
+            dur: 200.0,
+        };
+        let l = progress_line(&st, Some(&play), &opts, 80, 215.7, 200.0, 0);
         let p = plain(&l);
         assert!(p.contains("03:35 / 03:20"), "{:?}", p);
         assert!(p.contains("108%"), "{:?}", p);
@@ -2443,10 +2453,15 @@ mod tests {
             ],
             ..Default::default()
         });
-        let backend = MpvBackend::detached();
-        backend.debug_set("X:/m/中V/眠/a.flac", 100.0, "paused", 6.0);
+        let play = PlaybackView {
+            state: "paused".into(),
+            speed: 1.0,
+            volume: 80.0,
+            pos: 6.0,
+            dur: 100.0,
+        };
         let opts = Opts::default();
-        let f = render_lines(&st, Some(&backend), &opts, 80, 24, 0);
+        let f = render_lines(&st, Some(&play), &opts, 80, 24, 0);
         let line_of = |t: &str| {
             f.lines
                 .iter()

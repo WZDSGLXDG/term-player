@@ -29,6 +29,30 @@ pub fn first_file(cands: &[String]) -> Option<String> {
     cands.iter().find(|c| is_file(c)).cloned()
 }
 
+/// 在 PATH（Windows 还先看 `C:\ffmpeg\bin`，候选带 `.exe` 与无扩展名两种）里找外部工具；
+/// 都找不到时原样返回工具名（让后续启动报错指出缺什么）。
+pub fn find_tool(name: &str) -> String {
+    let win = cfg!(windows);
+    let mut dirs: Vec<String> = Vec::new();
+    if win {
+        dirs.push("C:\\ffmpeg\\bin".to_string());
+    }
+    dirs.extend(path_dirs());
+    let exts: &[&str] = if win { &[".exe", ""] } else { &[""] };
+    let mut cands: Vec<String> = Vec::new();
+    for d in &dirs {
+        for e in exts {
+            cands.push(
+                Path::new(d)
+                    .join(format!("{}{}", name, e))
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    first_file(&cands).unwrap_or_else(|| name.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
