@@ -384,13 +384,13 @@ tp                      # 新终端里直接可用
 
 ```powershell
 cd rust
-cargo test                      # 117 项：68 lib + 22 app_behaviour + 11 args_and_keys + 1 golden(27 帧) + 4 oneshot_config + 6 playlists + 2 remote_app + 3 remote_http
+cargo test                      # 118 项：68 lib + 22 app_behaviour + 11 args_and_keys + 1 golden(27 帧) + 4 oneshot_config + 6 playlists + 3 remote_app + 3 remote_http
 cargo clippy --all-targets -- -D warnings
 .\target\release\tp.exe "<你的音乐目录>" --selftest    # 扫描 / 元数据 / 播放 / seek / 暂停 / 倍速 / 文件监视（真的会放约 2 秒，音量 5）
 .\target\release\tp.exe "<你的音乐目录>" --rendertest  # 打印一帧并报告有没有超宽行（TP_COLS / TP_ROWS 指定尺寸）
 ```
 
-`--selftest` 会在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。Linux / WSL 上 `cargo test` 为 116 项（`job_object_kills_child_when_handle_closes` 是 Windows 专属）。终端边界自动化需要 `pip install pywinpty`：`python rust\scripts\test-terminal.py --library "<你的音乐目录>"`。Android 交叉构建需要 NDK：`powershell -File rust\scripts\build-android.ps1 -Ndk <NDK 目录>`。
+`--selftest` 会在音乐目录里临时建一个 `__selftest__.mp3` 验证监视，测完自动删除。Linux / WSL 上 `cargo test` 为 117 项（`job_object_kills_child_when_handle_closes` 是 Windows 专属）。终端边界自动化需要 `pip install pywinpty`：`python rust\scripts\test-terminal.py --library "<你的音乐目录>"`。Android 交叉构建需要 NDK：`powershell -File rust\scripts\build-android.ps1 -Ndk <NDK 目录>`。
 
 ## 开发方式
 

@@ -101,7 +101,7 @@ impl App {
         if res.is_err() {
             if !self.render_error_logged {
                 self.render_error_logged = true;
-                eprintln!("渲染出错: {:?}", res.err());
+                U::stderr_warn(&format!("渲染出错: {:?}", res.err()));
             }
         } else {
             self.render_error_logged = false;
@@ -195,6 +195,7 @@ impl App {
             let _ = write!(out, "{}{}", U::SHOW_CURSOR, U::LEAVE_ALT);
             let _ = out.flush();
         }
+        U::set_tui_active(false);
     }
 
     pub fn quit(&mut self) {
@@ -210,6 +211,7 @@ impl App {
         #[cfg(windows)]
         let _ = crossterm::ansi_support::supports_ansi();
         self.tui_active = true;
+        U::set_tui_active(true);
         {
             let mut out = std::io::stdout();
             let _ = write!(out, "{}{}{}", U::ENTER_ALT, U::HIDE_CURSOR, U::CLEAR);

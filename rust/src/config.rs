@@ -101,7 +101,10 @@ impl ConfigStore {
                 }
                 Err(e) => {
                     self.broken = true;
-                    eprintln!("读配置失败（这次不写盘，免得覆盖原文件）: {}", e);
+                    crate::ui::stderr_warn(&format!(
+                        "读配置失败（这次不写盘，免得覆盖原文件）: {}",
+                        e
+                    ));
                     Map::new()
                 }
             },
@@ -110,7 +113,10 @@ impl ConfigStore {
                     self.broken = false;
                 } else {
                     self.broken = true;
-                    eprintln!("读配置失败（这次不写盘，免得覆盖原文件）: {}", e);
+                    crate::ui::stderr_warn(&format!(
+                        "读配置失败（这次不写盘，免得覆盖原文件）: {}",
+                        e
+                    ));
                 }
                 Map::new()
             }
@@ -137,7 +143,7 @@ impl ConfigStore {
         let mut text = match serde_json::to_string_pretty(&Value::Object(next)) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("写配置失败: {}", e);
+                crate::ui::stderr_warn(&format!("写配置失败: {}", e));
                 return false;
             }
         };
@@ -155,7 +161,7 @@ impl ConfigStore {
         match ok {
             Ok(()) => true,
             Err(e) => {
-                eprintln!("写配置失败: {}", e);
+                crate::ui::stderr_warn(&format!("写配置失败: {}", e));
                 let _ = std::fs::remove_file(&tmp);
                 false
             }

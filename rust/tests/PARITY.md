@@ -168,3 +168,10 @@ Rust 侧自动测试共 **102 项**（`cargo test`，Windows，2026-12-23 清理
 - `app/`：`split_keys` → `keys.rs`（`pub use keys::split_keys` 保持路径）；`catalog.rs` → `collection.rs`（约 350 行：左栏循环/重扫/分类过滤/本地·远程切库）+ `metadata.rs`（约 168 行：元数据队列/歌词）；`mod.rs` 229 行；共 8 个文件（mod/collection/metadata/playlist_scope/playback/tui/keys/eq_panel）。
 - `render.rs`：`progress_line` → `progress_texts`；`render_eq_panel` → `eq_panel_head_lines`/`eq_panel_window`/`eq_bar`；`list_header_lines` → `list_empty_text`/`list_playing_line`；输出不变（27 帧 golden 通过）。
 - 计数不变：Windows **117/0**、WSL **116/0**；fmt/clippy 通过；`--selftest --ao null` 6.78 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；真实 PTY `pl_side_r33.py` 24 项 ALL PASS；release `tp.exe` 5,316,096 B（sha256 `4CC5A4BD…A448`）。
+
+
+## 2027-01-02 修复「两行进度条 / 列表错位」残影（TUI 期间禁止裸写 stderr）
+
+- 根因：远程库启动静默预取失败时 `poll_remote` 用 `eprintln!` 写 stderr（此时已在备用屏）→ 换行顶滚整屏 → 差分重绘按旧坐标覆盖，旧进度条/旧行残留。真实 Windows Terminal 1972×1094 复现（远程 502）；修复后同场景单行进度条、布局正确，顶部短暂显示「连不上远程库：远程库返回 502」。
+- 改动：`poll_remote` 错误统一 `say`；`ui.rs` 新增 `TUI_ACTIVE`/`set_tui_active`/`tui_active`/`stderr_warn`；`tui.rs` 在 `start_tui`/`cleanup` 维护标记，渲染错误改 `stderr_warn`；`config.rs` 4 处读写失败 eprintln 改 `stderr_warn`；新增回归 `remote_app::silent_remote_failure_is_shown_as_message_not_raw_stderr`。
+- 测试：Windows **118/0**（68 lib + 22 app_behaviour + 11 args_and_keys + 1 golden + 4 oneshot + 6 playlists + 3 remote_app + 3 remote_http）、WSL **117/0**；fmt/clippy 通过；`--selftest --ao null` 6.80 s、`--rendertest` 28 组 0 超宽；`test-terminal.py` 4/4；release `tp.exe` 5,321,728 B（sha256 `811E09F1…EB82`）。

@@ -222,11 +222,10 @@ impl App {
                         }
                     }
                     Err(e) => {
-                        if self.remote_announce {
-                            self.say(&format!("连不上远程库：{}", e), 5000);
-                        } else {
-                            eprintln!("连不上远程库：{}", e);
-                        }
+                        // 不能 eprintln：TUI 已接管终端时裸写 stderr 会顶滚备用屏、留下进度条/列表残影。
+                        // 启动时的静默预取失败也显示在顶部消息行（短一点），让用户知道为什么远程库没出来。
+                        let ms = if self.remote_announce { 5000 } else { 3000 };
+                        self.say(&format!("连不上远程库：{}", e), ms);
                     }
                 }
             }

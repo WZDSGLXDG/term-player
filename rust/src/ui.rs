@@ -2,9 +2,30 @@
 //! 宽度规则逐条对齐 Node 版 lib/ui.js（不是直接用 unicode-width，保证逐帧一致）。
 
 use regex::Regex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 pub const TAB_WIDTH: usize = 4;
+
+/// TUI 是否已接管终端（进入备用屏 → 离开备用屏）。由 `App::start_tui` / `cleanup` 设置。
+static TUI_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_tui_active(active: bool) {
+    TUI_ACTIVE.store(active, Ordering::Relaxed);
+}
+
+pub fn tui_active() -> bool {
+    TUI_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// 非 TUI 上下文的诊断输出。TUI 接管终端后**绝不能**直接往 stderr 写：
+/// 备用屏里光标停在上一帧的末尾，裸写一段文字（尤其带换行）会把整屏顶滚，而差分重绘还按旧坐标覆盖 → 画面错位、
+/// 出现残影（例如同时看到新旧两行进度条）。TUI 期间的错误走 `App::say` 的顶部消息；这里在 TUI 期间静默。
+pub fn stderr_warn(msg: &str) {
+    if !tui_active() {
+        eprintln!("{}", msg);
+    }
+}
 
 pub fn expand_tabs(s: &str) -> String {
     if s.contains('\t') {

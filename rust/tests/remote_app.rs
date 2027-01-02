@@ -343,3 +343,48 @@ fn switch_without_remote_config_and_missing_token_messages() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&root2);
 }
+
+#[test]
+fn silent_remote_failure_is_shown_as_message_not_raw_stderr() {
+    // 回归：启动时静默预取远程库失败（例如 share-music 没开/Tailscale 断 → 502/超时）曾经走 eprintln，
+    // 在备用屏里裸写会把整屏顶滚，随后差分重绘按旧坐标覆盖 → 出现两行进度条、列表错位的残影。
+    let stub = start_stub(vec![("/api/list?t=tok", 502, "bad gateway")]);
+    let root = tmp("silent-fail");
+    let opts = Opts {
+        remote: Some(stub.base.clone()),
+        remote_token: Some("tok".to_string()),
+        ..Default::default()
+    };
+    let mut app = App::new(opts, ConfigStore::new(root.join("config.json")));
+    app.cfg.set_persist(false);
+    app.state.songs = vec![local_song()];
+    app.state.local_songs = vec![local_song()];
+    app.rebuild_dirs();
+    app.apply_filter();
+    app.state.message.clear();
+    app.state.message_at = 0;
+    app.state.dirty = false;
+
+    assert!(app.load_remote_library(false), "应发起后台预取");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.state.remote_loading {
+        app.poll_remote();
+        wait_ms(5);
+    }
+    assert!(!app.state.remote_loading, "预取应在 5 秒内结束");
+    assert!(app.state.remote_songs.is_empty());
+    assert_eq!(app.state.lib, "local", "预取失败不应切走本地库");
+    assert!(
+        app.state.message.starts_with("连不上远程库："),
+        "失败应写到顶部消息（TUI 安全），实际 message={:?}",
+        app.state.message
+    );
+    assert!(
+        app.state.message.contains("502"),
+        "message={:?}",
+        app.state.message
+    );
+    assert!(app.state.dirty, "提示应触发一次重绘");
+    assert!(app.state.message_at > 0);
+    let _ = root;
+}
